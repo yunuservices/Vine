@@ -65,6 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .with(
             tracing_subscriber::fmt::layer()
+                .with_ansi(vine::console::console_ansi_enabled())
                 .with_writer(log_writer)
                 .with_timer(timer)
                 .with_target(false),
