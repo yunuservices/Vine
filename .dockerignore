@@ -7,6 +7,7 @@
 # Allow the source code folders
 !/src/
 !/wit/
+!/crates/
 
 # Dependencies
 !Cargo.lock

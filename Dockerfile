@@ -1,10 +1,10 @@
-FROM rust:1-alpine AS builder
+FROM rust:1-trixie AS builder
 
-RUN apk add --no-cache musl-dev git
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
 COPY src ./src
 COPY wit ./wit
 
@@ -14,19 +14,22 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && \
     cp target/release/vine /usr/local/bin/vine
 
-FROM alpine:3.24
+FROM ubuntu:26.04
+
+RUN apt-get -o Acquire::Retries=3 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates netcat-openbsd && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd -g 2613 vine && \
+    useradd -u 2613 -g vine -m -d /vine vine && \
+    chown -R vine:vine /vine
 
 COPY --from=builder /usr/local/bin/vine /usr/local/bin/vine
-
-RUN addgroup -g 2613 vine && \
-    adduser -u 2613 -G vine -D -h /vine vine && \
-    chown -R vine:vine /vine
 
 WORKDIR /vine
 USER vine:vine
 
 ENV RUST_BACKTRACE=1
-EXPOSE 25565
+EXPOSE 25565 19132 19132/udp
 
 ENTRYPOINT [ "vine" ]
 
