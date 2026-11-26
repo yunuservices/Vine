@@ -10,8 +10,7 @@
     "description": "Vine is a high-performance, lightweight, multi-version Minecraft proxy built entirely in Rust, offering sub-millisecond packet routing, WASM plugin support, and modern protocol compatibility.",
     "features": null,
     "docker_images": {
-        "Alpine": "ghcr.io/pterodactyl/yolks:alpine",
-        "Debian": "ghcr.io/pterodactyl/yolks:debian"
+        "Debian": "ghcr.io/pelican-eggs/yolks:debian"
     },
     "file_denylist": [],
     "startup": "VINE_BIND_ADDRESS=0.0.0.0:{{SERVER_PORT}} ./vine",
@@ -23,9 +22,9 @@
     },
     "scripts": {
         "installation": {
-            "script": "#!/bin/ash\r\nset -eux\r\n\r\napk add --no-cache curl jq\r\nmkdir -p /mnt/server\r\ncd /mnt/server\r\n\r\nARCH=$(uname -m)\r\ncase \"$ARCH\" in\r\n    x86_64|amd64)\r\n        VINE_ARCH=\"X64\"\r\n        ;;\r\n    aarch64|arm64)\r\n        VINE_ARCH=\"ARM64\"\r\n        ;;\r\n    *)\r\n        echo \"Unsupported architecture: $ARCH\"\r\n        exit 1\r\n        ;;\r\nesac\r\n\r\nBINARY_NAME=\"vine-${VINE_ARCH}-Linux-musl\"\r\n\r\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\r\n    URL=\"$DOWNLOAD_URL\"\r\nelif [ \"${VERSION:-nightly}\" = \"latest\" ] || [ \"${VERSION:-nightly}\" = \"nightly\" ]; then\r\n    URL=\"https://github.com/${GITHUB_PACKAGE:-Pumpkin-MC/Vine}/releases/download/nightly/${BINARY_NAME}\"\r\nelse\r\n    URL=\"https://github.com/${GITHUB_PACKAGE:-Pumpkin-MC/Vine}/releases/download/${VERSION}/${BINARY_NAME}\"\r\nfi\r\n\r\necho \"Downloading Vine from: $URL\"\r\ncurl -fsSL \"$URL\" -o /mnt/server/vine\r\n\r\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\r\n    echo \"Custom download URL, skipping checksum verification\"\r\nelse\r\n    curl -fsSL \"${URL%/*}/checksums.sha256\" -o /tmp/checksums.sha256\r\n    EXPECTED=$(grep \" ${BINARY_NAME}$\" /tmp/checksums.sha256 | cut -d \" \" -f 1)\r\n    if [ -z \"$EXPECTED\" ]; then\r\n        echo \"No checksum published for ${BINARY_NAME}\"\r\n        exit 1\r\n    fi\r\n    echo \"${EXPECTED}  /mnt/server/vine\" | sha256sum -c -\r\nfi\r\nchmod +x /mnt/server/vine\r\n\r\n# Generate the initial configuration without starting the proxy\r\nif [ ! -f /mnt/server/vine.toml ]; then\r\n    ./vine --init\r\nfi",
-            "container": "ghcr.io/pterodactyl/installers:alpine",
-            "entrypoint": "ash"
+            "script": "#!/bin/bash\r\nset -eux\r\n\r\napt-get update\r\napt-get install -y --no-install-recommends curl ca-certificates\r\nmkdir -p /mnt/server\r\ncd /mnt/server\r\n\r\nARCH=$(uname -m)\r\ncase \"$ARCH\" in\r\n    x86_64|amd64)\r\n        VINE_ARCH=\"X64\"\r\n        ;;\r\n    aarch64|arm64)\r\n        VINE_ARCH=\"ARM64\"\r\n        ;;\r\n    *)\r\n        echo \"Unsupported architecture: $ARCH\"\r\n        exit 1\r\n        ;;\r\nesac\r\n\r\nBINARY_NAME=\"vine-${VINE_ARCH}-Linux\"\r\n\r\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\r\n    URL=\"$DOWNLOAD_URL\"\r\nelif [ \"${VERSION:-nightly}\" = \"latest\" ]; then\r\n    URL=\"https://github.com/${GITHUB_PACKAGE:-Pumpkin-MC/Vine}/releases/latest/download/${BINARY_NAME}\"\r\nelse\r\n    URL=\"https://github.com/${GITHUB_PACKAGE:-Pumpkin-MC/Vine}/releases/download/${VERSION:-nightly}/${BINARY_NAME}\"\r\nfi\r\n\r\necho \"Downloading Vine from: $URL\"\r\ncurl -fsSL \"$URL\" -o /mnt/server/vine\r\n\r\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\r\n    echo \"Custom download URL, skipping checksum verification\"\r\nelse\r\n    curl -fsSL \"${URL%/*}/checksums.sha256\" -o /tmp/checksums.sha256\r\n    EXPECTED=$(grep \" ${BINARY_NAME}$\" /tmp/checksums.sha256 | cut -d \" \" -f 1)\r\n    if [ -z \"$EXPECTED\" ]; then\r\n        echo \"No checksum published for ${BINARY_NAME}\"\r\n        exit 1\r\n    fi\r\n    echo \"${EXPECTED}  /mnt/server/vine\" | sha256sum -c -\r\nfi\r\nchmod +x /mnt/server/vine\r\n\r\n# Generate the initial configuration without starting the proxy\r\nif [ ! -f /mnt/server/vine.toml ]; then\r\n    ./vine --init-settings\r\nfi",
+            "container": "ghcr.io/pelican-eggs/installers:debian",
+            "entrypoint": "bash"
         }
     },
     "variables": [
