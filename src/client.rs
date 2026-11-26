@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 use tokio::net::TcpStream;
+use tokio::sync::broadcast;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::timeout;
 use tracing::{debug, info, warn};
@@ -59,8 +60,6 @@ type ClientWriter = PacketWriter<OwnedWriteHalf>;
 
 struct Login {
     bridge: BackendBridge,
-    reader: ClientReader,
-    writer: ClientWriter,
     action_tx: tokio::sync::mpsc::Sender<PlayerAction>,
     action_rx: tokio::sync::mpsc::Receiver<PlayerAction>,
     _session_guard: SessionGuard,
@@ -112,6 +111,7 @@ impl ClientHandler {
         self,
         stream: TcpStream,
         leftover_bytes: Vec<u8>,
+        mut shutdown: broadcast::Receiver<()>,
     ) -> Result<(), ClientError> {
         let (read_half, write_half) = stream.into_split();
         let mut reader = PacketReader::new(PrefixedRead::new(read_half, leftover_bytes));
@@ -120,9 +120,12 @@ impl ClientHandler {
 
         let handshake_timeout =
             Duration::from_secs(self.config.network.client_handshake_timeout_secs);
-        let raw_handshake = timeout(handshake_timeout, reader.read_packet())
-            .await
-            .map_err(|_| ClientError::Timeout)??;
+        let raw_handshake = tokio::select! {
+            biased;
+            _ = shutdown.recv() => return Ok(()),
+            read = timeout(handshake_timeout, reader.read_packet()) => read,
+        }
+        .map_err(|_| ClientError::Timeout)??;
 
         // Handshake layout is version independent
         let handshake: Handshake = decode_packet(&raw_handshake.payload, ProtocolVersion::V1_8)?;
@@ -147,8 +150,11 @@ impl ClientHandler {
                         self.peer_addr, client_version, clean_host
                     );
                 }
-                self.handle_status(&mut reader, &mut writer, client_version, &clean_host)
-                    .await
+                tokio::select! {
+                    biased;
+                    _ = shutdown.recv() => Ok(()),
+                    status = self.handle_status(&mut reader, &mut writer, client_version, &clean_host) => status,
+                }
             }
             HandshakeIntent::Login | HandshakeIntent::Transfer => {
                 if intent == HandshakeIntent::Transfer && !self.config.server.accept_transfers {
@@ -160,21 +166,32 @@ impl ClientHandler {
                     .await?;
                     return Ok(());
                 }
-                let Some(login) = Box::pin(self.handle_login(
-                    reader,
-                    writer,
-                    client_version,
-                    clean_host,
-                    self.peer_addr.ip(),
-                ))
-                .await?
-                else {
+                let login = tokio::select! {
+                    biased;
+                    _ = shutdown.recv() => {
+                        Self::kick(
+                            &mut writer,
+                            client_version,
+                            &translate(None, "vine.shutdown", &[]),
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                    login = Box::pin(self.handle_login(
+                        &mut reader,
+                        &mut writer,
+                        client_version,
+                        clean_host,
+                        self.peer_addr.ip(),
+                    )) => login?,
+                };
+                let Some(login) = login else {
                     return Ok(());
                 };
                 // The partially moved login keeps both registration guards until disconnect.
                 login
                     .bridge
-                    .run(login.reader, login.writer, login.action_tx, login.action_rx)
+                    .run(reader, writer, login.action_tx, login.action_rx)
                     .await?;
                 Ok(())
             }
@@ -236,8 +253,8 @@ impl ClientHandler {
 
     async fn handle_login(
         &self,
-        mut reader: ClientReader,
-        mut writer: ClientWriter,
+        reader: &mut ClientReader,
+        writer: &mut ClientWriter,
         client_version: ProtocolVersion,
         virtual_host: String,
         client_ip: IpAddr,
@@ -254,7 +271,7 @@ impl ClientHandler {
                 "vine.login.unsupported_version",
                 &[&self.config.server.allowed_versions()],
             );
-            Self::kick(&mut writer, client_version, &reason).await?;
+            Self::kick(writer, client_version, &reason).await?;
             return Ok(None);
         }
         if !self.config.server.versions.contains(client_version) {
@@ -267,7 +284,7 @@ impl ClientHandler {
                 "vine.login.version_not_allowed",
                 &[&self.config.server.allowed_versions()],
             );
-            Self::kick(&mut writer, client_version, &reason).await?;
+            Self::kick(writer, client_version, &reason).await?;
             return Ok(None);
         }
 
@@ -289,7 +306,7 @@ impl ClientHandler {
                     self.peer_addr, username
                 );
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.invalid_key_signature", &[]),
                 )
@@ -306,7 +323,7 @@ impl ClientHandler {
                     self.peer_addr, username
                 );
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.invalid_key", &[]),
                 )
@@ -318,7 +335,7 @@ impl ClientHandler {
             && self.config.server.force_key_authentication
         {
             Self::kick(
-                &mut writer,
+                writer,
                 client_version,
                 &translate(None, "vine.login.missing_key", &[]),
             )
@@ -346,7 +363,7 @@ impl ClientHandler {
                 "[{}] Player '{}' pre-login cancelled by plugin: {}",
                 self.peer_addr, username, reason
             );
-            Self::kick(&mut writer, client_version, &reason).await?;
+            Self::kick(writer, client_version, &reason).await?;
             return Ok(None);
         }
 
@@ -356,7 +373,7 @@ impl ClientHandler {
                 self.peer_addr, username
             );
             Self::kick(
-                &mut writer,
+                writer,
                 client_version,
                 &translate(None, "vine.login.invalid_username", &[]),
             )
@@ -402,7 +419,7 @@ impl ClientHandler {
                     shared_secret.len()
                 );
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.invalid_shared_secret", &[]),
                 )
@@ -433,7 +450,7 @@ impl ClientHandler {
                     self.peer_addr, username
                 );
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.invalid_verify_token", &[]),
                 )
@@ -463,7 +480,7 @@ impl ClientHandler {
                         AuthError::NotJoined => "vine.login.not_joined",
                         _ => "vine.login.auth_failed",
                     };
-                    Self::kick(&mut writer, client_version, &translate(None, key, &[])).await?;
+                    Self::kick(writer, client_version, &translate(None, key, &[])).await?;
                     return Err(ClientError::AuthError(e.to_string()));
                 }
             };
@@ -488,7 +505,7 @@ impl ClientHandler {
             };
             if !linked && online {
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.invalid_key", &[]),
                 )
@@ -538,7 +555,7 @@ impl ClientHandler {
                 self.peer_addr, authenticated_player.username, authenticated_player.id
             );
             Self::kick(
-                &mut writer,
+                writer,
                 client_version,
                 &translate(None, "vine.login.already_connected", &[]),
             )
@@ -565,7 +582,7 @@ impl ClientHandler {
                 "[{}] Player '{}' login cancelled by plugin: {}",
                 self.peer_addr, authenticated_player.username, reason
             );
-            Self::kick(&mut writer, client_version, &reason).await?;
+            Self::kick(writer, client_version, &reason).await?;
             return Ok(None);
         }
 
@@ -596,7 +613,7 @@ impl ClientHandler {
                     self.peer_addr, virtual_host
                 );
                 Self::kick(
-                    &mut writer,
+                    writer,
                     client_version,
                     &translate(None, "vine.login.no_server", &[]),
                 )
@@ -634,7 +651,7 @@ impl ClientHandler {
                 self.peer_addr, authenticated_player.username, authenticated_player.id
             );
             Self::kick(
-                &mut writer,
+                writer,
                 client_version,
                 &translate(None, "vine.login.already_connected", &[]),
             )
@@ -662,8 +679,6 @@ impl ClientHandler {
 
         Ok(Some(Login {
             bridge,
-            reader,
-            writer,
             action_tx,
             action_rx,
             _session_guard,

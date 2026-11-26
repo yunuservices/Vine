@@ -251,6 +251,7 @@ impl ProxyServer {
             .ok();
 
         let mut stdin_shutdown = shutdown_rx.resubscribe();
+        let console_shutdown = shutdown_tx.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -260,7 +261,7 @@ impl ProxyServer {
                             Some(trimmed) => {
                                 if trimmed.eq_ignore_ascii_case("stop") || trimmed.eq_ignore_ascii_case("end") {
                                     info!("Shutting down (console)");
-                                    let _ = shutdown_tx.send(());
+                                    let _ = console_shutdown.send(());
                                 } else if !trimmed.is_empty() {
                                     let source = ProxyCommandSource {
                                         sender: CommandSender::Console,
@@ -308,6 +309,7 @@ impl ProxyServer {
                             let command_dispatcher = self.command_dispatcher.clone();
                             let plugin_manager = self.plugin_manager.clone();
                             let trusted_proxies = trusted_proxies.clone();
+                            let mut connection_shutdown = shutdown_tx.subscribe();
 
                             tokio::spawn(async move {
                                 if let Err(e) = network::configure_client_socket(&stream, &config.network) {
@@ -326,7 +328,12 @@ impl ProxyServer {
                                     }
 
                                     let header_timeout = Duration::from_secs(config.network.client_handshake_timeout_secs);
-                                    match tokio::time::timeout(header_timeout, network::parse_proxy_protocol(&mut stream, peer_addr)).await {
+                                    let header = tokio::select! {
+                                        biased;
+                                        _ = connection_shutdown.recv() => return,
+                                        header = tokio::time::timeout(header_timeout, network::parse_proxy_protocol(&mut stream, peer_addr)) => header,
+                                    };
+                                    match header {
                                         Ok(Ok(res)) => {
                                              effective_addr = res.client_addr;
                                              leftover_bytes = res.leftover_bytes;
@@ -361,7 +368,7 @@ impl ProxyServer {
                                     plugin_manager,
                                 );
 
-                                if let Err(err) = handler.handle(stream, leftover_bytes).await {
+                                if let Err(err) = handler.handle(stream, leftover_bytes, connection_shutdown).await {
                                     debug!("[{}] Connection closed: {}", effective_addr, err);
                                 }
                             });

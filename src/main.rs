@@ -167,9 +167,11 @@ async fn run(config_path: PathBuf, init_only: bool, started: Instant) -> i32 {
 async fn shutdown_signal() -> std::io::Result<&'static str> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
     tokio::select! {
         result = tokio::signal::ctrl_c() => result.map(|()| "Ctrl+C"),
         _ = terminate.recv() => Ok("SIGTERM"),
+        _ = hangup.recv() => Ok("SIGHUP"),
     }
 }
 
