@@ -646,6 +646,7 @@ impl ClientHandler {
             locale_override: None,
             client_brand: None,
             view_distance: None,
+            joined: std::time::Instant::now(),
             plugin_waiting: Default::default(),
         }) else {
             warn!(

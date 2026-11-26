@@ -14,26 +14,29 @@ use crate::command::{CommandDispatcher, ProxyCommandSource};
 const PERMISSION: &str = "vine.command.plugins";
 
 pub fn register(dispatcher: &CommandDispatcher, manager: &Arc<PluginManager>) {
+    dispatcher.runtime().set_plugin_manager(manager);
     let manager = Arc::downgrade(manager);
     dispatcher.register(
-        command("vine", "Manages the proxy's plugins")
-            .requires(Requirement::from(PERMISSION))
-            .then(literal("plugins").executes(ListPlugins {
-                manager: manager.clone(),
-            }))
-            .then(
-                literal("reload")
-                    .executes(ReloadPlugins {
-                        manager: manager.clone(),
-                    })
-                    .then(
-                        argument("plugin", StringArgumentType::SingleWord)
-                            .suggests(PluginNames {
-                                manager: manager.clone(),
-                            })
-                            .executes(ReloadPlugins { manager }),
-                    ),
-            ),
+        command("vine", "Shows the proxy's state and manages it").then(
+            literal("plugins")
+                .requires(Requirement::from(PERMISSION))
+                .executes(ListPlugins {
+                    manager: manager.clone(),
+                })
+                .then(
+                    literal("reload")
+                        .executes(ReloadPlugins {
+                            manager: manager.clone(),
+                        })
+                        .then(
+                            argument("plugin", StringArgumentType::SingleWord)
+                                .suggests(PluginNames {
+                                    manager: manager.clone(),
+                                })
+                                .executes(ReloadPlugins { manager }),
+                        ),
+                ),
+        ),
     );
 }
 

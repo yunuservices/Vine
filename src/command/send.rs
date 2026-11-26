@@ -8,8 +8,55 @@ use pumpkin_command::node::{CommandExecutor, CommandExecutorResult};
 use pumpkin_command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
 use pumpkin_command::suggestion::suggestions::SuggestionsBuilder;
 
-use super::{ProxyCommandSource, command_error};
-use crate::session::{PlayerAction, send_reliably};
+use super::{CommandSender, ProxyCommandSource, command_error};
+use crate::protocol::ProtocolVersion;
+use crate::session::{PlayerAction, PlayerSession, send_reliably};
+
+/// Reads a `host:port` address to transfer players to
+pub fn parse_address(address: &str) -> Option<(String, u16)> {
+    if let Ok(socket) = address.parse::<std::net::SocketAddr>() {
+        return Some((socket.ip().to_string(), socket.port()));
+    }
+    let (host, port) = address.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    Some((host.to_string(), port.parse().ok()?))
+}
+
+enum Destination {
+    Server(String),
+    Address { host: String, port: u16 },
+}
+
+impl Destination {
+    fn label(&self) -> String {
+        match self {
+            Self::Server(name) => name.clone(),
+            Self::Address { host, port } => format!("{host}:{port}"),
+        }
+    }
+
+    /// Sends the player on; false if their client cannot follow a transfer
+    fn send(&self, session: &PlayerSession) -> bool {
+        let action = match self {
+            Self::Server(name) => PlayerAction::Connect {
+                server_name: name.clone(),
+            },
+            Self::Address { host, port } => {
+                if ProtocolVersion(session.protocol_version) < ProtocolVersion::V1_20_5 {
+                    return false;
+                }
+                PlayerAction::Transfer {
+                    host: host.clone(),
+                    port: *port,
+                }
+            }
+        };
+        send_reliably(&session.action_tx, action);
+        true
+    }
+}
 
 struct TargetSuggestionProvider;
 
@@ -23,6 +70,11 @@ impl SuggestionProvider<ProxyCommandSource> for TargetSuggestionProvider {
         let remaining = builder.remaining_lowercase().to_string();
         if "all".starts_with(&remaining) {
             builder = builder.suggest("all");
+        }
+        if matches!(context.source.sender, CommandSender::Player { .. })
+            && "current".starts_with(&remaining)
+        {
+            builder = builder.suggest("current");
         }
         for session in context.source.session_manager.list_sessions() {
             if session
@@ -68,81 +120,80 @@ impl CommandExecutor<ProxyCommandSource> for SendCommandExecutor {
             ));
         }
 
+        let source = &context.source;
         let target = StringArgumentType::get(context, "target")?;
-        let server_name = StringArgumentType::get(context, "server")?;
+        let server_name = StringArgumentType::get(context, "server")?.trim();
 
-        let canonical_server = match context
-            .source
+        let destination = match source
             .config
             .servers
             .keys()
             .find(|k| k.eq_ignore_ascii_case(server_name))
         {
-            Some(name) => name.clone(),
-            None => {
-                let mut available: Vec<&String> = context.source.config.servers.keys().collect();
-                available.sort();
-                let available = available
-                    .into_iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
+            Some(name) => Destination::Server(name.clone()),
+            None => match parse_address(server_name) {
+                Some((host, port)) => Destination::Address { host, port },
+                None => {
+                    let available = source
+                        .config
+                        .sorted_servers()
+                        .into_iter()
+                        .map(|(name, _)| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(command_error(
+                        source.tr("vine.command.send.unknown", &[&server_name, &available]),
+                    ));
+                }
+            },
+        };
+        let label = destination.label();
+
+        let (sessions, from) = if target.eq_ignore_ascii_case("all") {
+            (source.session_manager.list_sessions(), None)
+        } else if target.eq_ignore_ascii_case("current") {
+            let CommandSender::Player { username, .. } = &source.sender else {
                 return Err(command_error(
-                    context
-                        .source
-                        .tr("vine.command.send.unknown", &[&server_name, &available]),
+                    source.tr("vine.command.send.current_console", &[]),
+                ));
+            };
+            let current = source
+                .session_manager
+                .get_session(username)
+                .map(|s| s.current_server)
+                .ok_or_else(|| command_error(source.tr("vine.command.send.nobody", &[])))?;
+            let sessions = source
+                .session_manager
+                .list_sessions()
+                .into_iter()
+                .filter(|s| s.current_server == current)
+                .collect();
+            (sessions, Some(current))
+        } else {
+            let session = source.session_manager.get_session(target).ok_or_else(|| {
+                command_error(source.tr("vine.command.send.not_online", &[&target]))
+            })?;
+            if !destination.send(&session) {
+                return Err(command_error(
+                    source.tr("vine.command.send.transfer_unsupported", &[&session.username]),
                 ));
             }
+            source.reply("vine.command.send.sent", &[&session.username, &label]);
+            return Ok(1);
         };
 
-        if target.eq_ignore_ascii_case("all") {
-            let sessions = context.source.session_manager.list_sessions();
-            if sessions.is_empty() {
-                return Err(command_error(
-                    context.source.tr("vine.command.send.nobody", &[]),
-                ));
-            }
-
-            let count = sessions.len();
-            for session in &sessions {
-                send_reliably(
-                    &session.action_tx,
-                    PlayerAction::Connect {
-                        server_name: canonical_server.clone(),
-                    },
-                );
-            }
-
-            context
-                .source
-                .reply("vine.command.send.sent_all", &[&count, &canonical_server]);
-            Ok(count as i32)
-        } else {
-            let session = context
-                .source
-                .session_manager
-                .get_session(target)
-                .ok_or_else(|| {
-                    command_error(
-                        context
-                            .source
-                            .tr("vine.command.send.not_online", &[&target]),
-                    )
-                })?;
-
-            send_reliably(
-                &session.action_tx,
-                PlayerAction::Connect {
-                    server_name: canonical_server.clone(),
-                },
-            );
-
-            context.source.reply(
-                "vine.command.send.sent",
-                &[&session.username, &canonical_server],
-            );
-            Ok(1)
+        if sessions.is_empty() {
+            return Err(command_error(source.tr("vine.command.send.nobody", &[])));
         }
+        let sent = sessions.iter().filter(|s| destination.send(s)).count();
+        match from {
+            Some(from) => source.reply("vine.command.send.sent_current", &[&sent, &from, &label]),
+            None => source.reply("vine.command.send.sent_all", &[&sent, &label]),
+        }
+        if sent < sessions.len() {
+            source.reply("vine.command.send.skipped", &[&(sessions.len() - sent)]);
+        }
+        Ok(sent as i32)
     }
 }
 
@@ -157,7 +208,7 @@ pub fn register(dispatcher: &mut RawCommandDispatcher<ProxyCommandSource>) {
             argument("target", StringArgumentType::SingleWord)
                 .suggests(TargetSuggestionProvider)
                 .then(
-                    argument("server", StringArgumentType::SingleWord)
+                    argument("server", StringArgumentType::GreedyPhrase)
                         .suggests(ServerSuggestionProvider)
                         .executes(SendCommandExecutor),
                 ),
@@ -206,6 +257,7 @@ mod tests {
                 locale_override: None,
                 client_brand: None,
                 view_distance: None,
+                joined: std::time::Instant::now(),
                 plugin_waiting: Default::default(),
             })
             .unwrap();
@@ -259,7 +311,7 @@ mod tests {
             res.unwrap_err()
                 .message
                 .to_pretty_console()
-                .contains("Unknown backend server")
+                .contains("Unknown server")
         );
     }
 
@@ -337,6 +389,7 @@ mod tests {
                 locale_override: None,
                 client_brand: None,
                 view_distance: None,
+                joined: std::time::Instant::now(),
                 plugin_waiting: Default::default(),
             })
             .unwrap();

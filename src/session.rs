@@ -78,6 +78,8 @@ pub struct PlayerSession {
     pub client_brand: Option<String>,
     /// View distance the client asked for, in chunks
     pub view_distance: Option<u8>,
+    /// When the player logged in to the proxy
+    pub joined: std::time::Instant,
     /// Set while a plugin's kick or switch waits for room in the action queue
     pub plugin_waiting: Arc<AtomicBool>,
 }
@@ -323,6 +325,7 @@ mod tests {
                 locale_override: None,
                 client_brand: None,
                 view_distance: None,
+                joined: std::time::Instant::now(),
                 plugin_waiting: Default::default(),
             }
         };
@@ -357,6 +360,7 @@ mod tests {
                 locale_override: None,
                 client_brand: None,
                 view_distance: None,
+                joined: std::time::Instant::now(),
                 plugin_waiting: Default::default(),
             })
             .unwrap();

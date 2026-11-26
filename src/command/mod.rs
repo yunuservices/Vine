@@ -1,6 +1,11 @@
+pub mod alert;
+pub mod end;
+pub mod find;
 pub mod glist;
+pub mod kick;
 pub mod send;
 pub mod server;
+pub mod vine_cmd;
 
 use std::sync::{Arc, Weak};
 use std::time::Instant;
@@ -127,6 +132,14 @@ pub enum CommandSender {
 }
 
 impl CommandSender {
+    /// Who ran the command, for the log
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Console => "Console",
+            Self::Player { username, .. } => username,
+        }
+    }
+
     /// Sends response feedback to the command sender
     pub fn send_message(&self, message: TextComponent) {
         match self {
@@ -196,6 +209,54 @@ impl CommandSource for ProxyCommandSource {
     }
 }
 
+/// Lets only the console run a command; players' commands of that name go to their backend
+pub fn console_only(source: &ProxyCommandSource) -> bool {
+    matches!(source.sender, CommandSender::Console)
+}
+
+/// A duration as days, hours, minutes and seconds, e.g. "2h 14m 5s"
+pub fn format_duration(duration: std::time::Duration) -> String {
+    let secs = duration.as_secs();
+    let (days, hours, mins, secs) = (
+        secs / 86_400,
+        secs % 86_400 / 3_600,
+        secs % 3_600 / 60,
+        secs % 60,
+    );
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m {secs}s")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m {secs}s")
+    } else if mins > 0 {
+        format!("{mins}m {secs}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Suggests the names of online players
+pub struct OnlinePlayers;
+
+impl SuggestionProvider<ProxyCommandSource> for OnlinePlayers {
+    fn suggest(
+        &self,
+        context: &CommandContext<ProxyCommandSource>,
+        mut builder: SuggestionsBuilder,
+    ) -> SuggestionProviderResult {
+        let remaining = builder.remaining_lowercase().to_string();
+        for session in context.source.session_manager.list_sessions() {
+            if session
+                .username
+                .to_ascii_lowercase()
+                .starts_with(&remaining)
+            {
+                builder = builder.suggest(session.username);
+            }
+        }
+        builder.build()
+    }
+}
+
 /// Help command listing registered commands
 pub struct HelpCommandExecutor;
 
@@ -218,19 +279,25 @@ impl SuggestionProvider<ProxyCommandSource> for HelpSuggestionProvider {
         let mut builder = builder;
         let remaining = builder.remaining_lowercase().to_string();
         let is_admin = context.source.is_admin();
+        let console = console_only(&context.source);
 
         for (cmd_name, required_perm) in [
             ("server", Some("vine.command.server")),
             ("send", Some("vine.command.send")),
             ("list", Some("vine.command.list")),
             ("glist", Some("vine.command.glist")),
+            ("find", Some("vine.command.find")),
+            ("alert", Some("vine.command.alert")),
+            ("vine", Some("vine.command.vine")),
             ("help", Some("vine.command.help")),
+            ("kick", None),
+            ("end", None),
         ] {
             if cmd_name.starts_with(&remaining) {
-                let allowed = is_admin
-                    || required_perm
-                        .map(|p| context.source.has_permission(p))
-                        .unwrap_or(true);
+                let allowed = match required_perm {
+                    Some(perm) => is_admin || context.source.has_permission(perm),
+                    None => console,
+                };
                 if allowed {
                     builder = builder.suggest(cmd_name);
                 }
@@ -252,6 +319,11 @@ impl CommandExecutor<ProxyCommandSource> for CommandSpecificHelpExecutor {
             "list" => "vine.command.help.list",
             "glist" => "vine.command.help.glist",
             "help" => "vine.command.help.help",
+            "find" => "vine.command.help.find",
+            "alert" => "vine.command.help.alert",
+            "vine" => "vine.command.help.vine",
+            "kick" => "vine.command.help.kick",
+            "end" | "stop" => "vine.command.help.end",
             _ => "vine.command.help.unknown",
         };
         context.source.reply(key, &[]);
@@ -325,6 +397,11 @@ impl CommandDispatcher {
         server::register(&mut dispatcher);
         send::register(&mut dispatcher);
         glist::register(&mut dispatcher);
+        alert::register(&mut dispatcher);
+        find::register(&mut dispatcher);
+        kick::register(&mut dispatcher);
+        end::register(&mut dispatcher, runtime.clone());
+        vine_cmd::register(&mut dispatcher, runtime.clone());
         dispatcher.register(
             command("list", "Lists online players connected to the proxy")
                 .requires(Requirement::from("vine.command.list"))
@@ -615,7 +692,7 @@ mod tests {
             .iter()
             .map(|s| s.text.cached_text().as_str())
             .collect();
-        assert_eq!(names_s, vec!["send", "server"]);
+        assert_eq!(names_s, vec!["send", "server", "stop"]);
 
         let s_ser = dispatcher.suggest_with_range("ser", &source);
         let names_ser: Vec<&str> = s_ser

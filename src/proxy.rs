@@ -339,10 +339,7 @@ impl ProxyServer {
                     cmd_opt = stdin_rx.recv() => {
                         match cmd_opt {
                             Some(trimmed) => {
-                                if trimmed.eq_ignore_ascii_case("stop") || trimmed.eq_ignore_ascii_case("end") {
-                                    info!("Shutting down (console)");
-                                    console_dispatcher.runtime().trigger_shutdown();
-                                } else if !trimmed.is_empty() {
+                                if !trimmed.is_empty() {
                                     let source = ProxyCommandSource {
                                         sender: CommandSender::Console,
                                         config: console_dispatcher
