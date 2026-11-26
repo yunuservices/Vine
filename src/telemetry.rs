@@ -786,7 +786,7 @@ async fn plugins_telemetry(plugin_manager: Option<&PluginManager>) -> Vec<Plugin
         .map(|(metadata, _)| PluginInfo {
             name: metadata.name,
             version: metadata.version,
-            language: None,
+            language: metadata.language,
         })
         .collect()
 }

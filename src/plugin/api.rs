@@ -7,6 +7,9 @@ pub struct PluginMetadata {
     pub dependencies: Vec<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// The language the plugin was written in, read from the component's producers section
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

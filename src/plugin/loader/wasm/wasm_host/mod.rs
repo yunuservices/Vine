@@ -1,4 +1,5 @@
 pub mod concurrent_store;
+pub mod inspect;
 pub mod signature;
 pub mod state;
 pub mod wit;
@@ -440,6 +441,9 @@ impl PluginRuntime {
             }
         }
         let wasm_bytes = strip_signature_sections(&raw_bytes);
+        let language = inspect::scan_component_names(&wasm_bytes)
+            .ok()
+            .and_then(|names| names.binding_language);
         // Each plugin gets its own gate: no host call runs another plugin, so they never need to
         // take turns, and a slow or stuck plugin cannot hold up the others
         let reentry = LegacySyncReentry::new();
@@ -517,6 +521,7 @@ impl PluginRuntime {
             description: raw_meta.description,
             dependencies: raw_meta.dependencies,
             permissions: Vec::new(),
+            language,
         };
 
         if signature.is_some_and(|signature| !signature.is_signed) {

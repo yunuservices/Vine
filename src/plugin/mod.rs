@@ -1408,6 +1408,7 @@ mod tests {
             description: Some("A test plugin".to_string()),
             dependencies: vec!["other-plugin".to_string()],
             permissions: Vec::new(),
+            language: None,
         };
 
         let json = serde_json::to_string(&meta).expect("serialization failed");
