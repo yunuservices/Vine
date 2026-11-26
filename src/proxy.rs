@@ -184,7 +184,7 @@ impl ProxyServer {
         }
         if self.config.bedrock.enabled {
             info!(
-                "Bedrock Edition: listening on UDP {} (v{} / proto {})",
+                "Bedrock Edition: NetherNet on TCP/UDP {} (v{} / proto {})",
                 self.config.bedrock.bind_address,
                 self.config.bedrock.version_name,
                 self.config.bedrock.protocol_version

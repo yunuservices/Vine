@@ -43,7 +43,8 @@ base64 = { version = "0.23" }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast"] }
 hex = { version = "0.4", default-features = false, features = ["std"] }
 
-# HTTP client for Mojang auth and telemetry
+# HTTP client and NetherNet signaling
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider", "json", "http2"] }
 
 # Telemetry & System Info
@@ -51,7 +52,6 @@ sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 tempfile = "3"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 wasm-encoder = { version = "0.262", default-features = false, features = ["component-model", "std"] }
 wit-component = "0.262"
 wit-parser = "0.262"

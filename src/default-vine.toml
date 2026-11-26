@@ -163,21 +163,30 @@ permissions = [
 #   "Steve" = { groups = ["default"], permissions = ["vine.command.send"] }
 [permissions.users]
 
-# Answers Bedrock server list pings; Bedrock players cannot join through Vine
+# Bedrock Edition over NetherNet: answers server list pings and relays joins to backend_address
 [bedrock]
-enabled = false
-# UDP address and port Bedrock clients ping
+enabled = true
+# Shared TCP (HTTP signaling and status) and UDP (ICE and discovery) address
 bind_address = "0.0.0.0:19132"
+# Answer NetherNet LAN discovery on UDP port 7551
+lan_discovery = false
+# Require Xbox Live authentication
+online_mode = true
+hardcore = false
 motd = "A Vine Server"
-protocol_version = 2169
-version_name = "1.26.45"
 level_name = "Vine Proxy"
-game_mode = "Survival"
+protocol_version = 2225
+version_name = "1.26.63"
+# 0 = Survival, 1 = Creative, 2 = Adventure, 3 = Spectator
 game_mode_id = 0
 # Player limit shown to Bedrock clients (0 = same as motd.max_players)
 max_players = 100
-# RakNet server GUID (0 = random on every start)
-server_guid = 0
+# NetherNet network ID (0 = random on every start)
+network_id = 0
+# Public IP advertised to clients when the proxy is behind NAT
+# external_ip = "203.0.113.7"
+# Bedrock NetherNet server that joining players are relayed to
+# backend_address = "127.0.0.1:19133"
 
 # Anonymous heartbeats with the Vine version, player counts, OS, CPU, RAM and plugin list;
 # set enabled = false to turn them off
