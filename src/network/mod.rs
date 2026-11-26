@@ -101,3 +101,45 @@ pub fn configure_backend_socket(stream: &TcpStream, config: &NetworkConfig) -> i
 
     Ok(())
 }
+
+/// Raises the soft open-files limit as far as the hard limit allows, since every player holds at
+/// least two sockets
+#[cfg(unix)]
+pub fn adjust_file_descriptor_limit() {
+    let mut rlim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes into the valid rlimit above
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut rlim) } != 0 {
+        return;
+    }
+    let old = rlim.rlim_cur;
+    let target = if rlim.rlim_max == libc::RLIM_INFINITY {
+        1_048_576
+    } else {
+        rlim.rlim_max
+    };
+    for limit in [target, target.min(65_536)] {
+        if limit <= old {
+            break;
+        }
+        rlim.rlim_cur = limit;
+        // SAFETY: setrlimit reads the initialized rlimit above
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const rlim) } == 0 {
+            debug!("Raised the open files limit from {old} to {limit}");
+            break;
+        }
+        rlim.rlim_cur = old;
+    }
+    if rlim.rlim_cur < 4096 {
+        warn!(
+            "The open files limit is low ({}); each player uses at least two sockets, so raise it \
+             with `ulimit -n 65535` or LimitNOFILE=65535 in systemd",
+            rlim.rlim_cur
+        );
+    }
+}
+
+#[cfg(not(unix))]
+pub fn adjust_file_descriptor_limit() {}

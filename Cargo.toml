@@ -50,6 +50,9 @@ reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no
 # Telemetry & System Info
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 wasm-encoder = { version = "0.262", default-features = false, features = ["component-model", "std"] }

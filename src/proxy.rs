@@ -105,6 +105,7 @@ impl ProxyServer {
         started: Instant,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut shutdown_rx = shutdown_tx.subscribe();
+        network::adjust_file_descriptor_limit();
         let bind_addr = &self.config.server.bind_address;
         let listener = network::create_tcp_listener(bind_addr, &self.config.network)?;
 

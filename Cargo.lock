@@ -3101,6 +3101,7 @@ dependencies = [
  "flate2",
  "hex",
  "hmac",
+ "libc",
  "num-bigint",
  "pumpkin-auth",
  "pumpkin-command",
