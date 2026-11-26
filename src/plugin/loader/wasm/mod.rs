@@ -1,23 +1,33 @@
 pub mod wasm_host;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::config::PluginConfig;
 use crate::plugin::api::PluginMetadata;
 use wasm_host::state::ProxyPluginContext;
-pub use wasm_host::{PluginLimits, PluginRuntime, WasmPlugin};
+pub use wasm_host::{PluginRuntime, WasmPlugin};
 
 pub struct WasmPluginLoader {
     runtime: tokio::sync::OnceCell<PluginRuntime>,
-    limits: PluginLimits,
+    settings: PluginConfig,
+    data_root: PathBuf,
 }
 
 impl WasmPluginLoader {
-    pub fn new(limits: PluginLimits) -> Result<Self, wasm_host::PluginInitError> {
+    pub fn new(
+        settings: PluginConfig,
+        data_root: PathBuf,
+    ) -> Result<Self, wasm_host::PluginInitError> {
         Ok(Self {
             runtime: tokio::sync::OnceCell::new(),
-            limits,
+            settings,
+            data_root,
         })
+    }
+
+    pub fn settings(&self) -> &PluginConfig {
+        &self.settings
     }
 
     pub fn can_load(&self, path: &Path) -> bool {
@@ -34,7 +44,9 @@ impl WasmPluginLoader {
     ) -> Result<(Arc<WasmPlugin>, PluginMetadata), wasm_host::PluginInitError> {
         let runtime = self
             .runtime
-            .get_or_try_init(|| async { PluginRuntime::new(self.limits) })
+            .get_or_try_init(|| async {
+                PluginRuntime::new(self.settings.clone(), self.data_root.clone())
+            })
             .await?;
         runtime.init_plugin(path, proxy).await
     }

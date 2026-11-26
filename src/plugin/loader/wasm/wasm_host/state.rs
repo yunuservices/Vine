@@ -1,10 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::future::Future;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
 use wasmtime::component::{Resource, ResourceTable};
-use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi_http::{
+    RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks, WasiHttpView,
+};
 
 use crate::command::CommandDispatcher;
 use crate::config::Config;
@@ -24,7 +27,7 @@ pub struct ProxyPluginContext {
 }
 
 /// Where a plugin sees its data folder
-const DATA_DIR: &str = "/data";
+pub const DATA_DIR: &str = "/data";
 
 // A pointer per element, so this is about 8 MB of tables
 const MAX_TABLE_ELEMENTS: usize = 1_000_000;
@@ -42,7 +45,7 @@ const MAX_TRANSLATION_TEXT_LEN: usize = 4096;
 /// Caps what a plugin allocates across all of its memories and tables, not per memory
 // Failed grows stay counted, since wasmtime also reports failures it never asked about
 pub struct PluginLimiter {
-    memory_limit: usize,
+    pub memory_limit: usize,
     memory_used: usize,
     table_elements: usize,
 }
@@ -93,13 +96,40 @@ pub struct ContextResource {
     pub context: Arc<PluginContext>,
 }
 
+#[derive(Default)]
+pub struct PluginHttpHooks {
+    pub allow_outbound: bool,
+}
+
+impl WasiHttpHooks for PluginHttpHooks {
+    fn send_request(
+        &mut self,
+        request: hyper::Request<WasiBody>,
+        options: Option<RequestOptions>,
+        fut: Box<dyn Future<Output = wasmtime_wasi_http::Result<()>> + Send>,
+    ) -> Box<
+        dyn Future<
+                Output = wasmtime_wasi_http::Result<(
+                    hyper::Response<WasiBody>,
+                    Box<dyn Future<Output = wasmtime_wasi_http::Result<()>> + Send>,
+                )>,
+            > + Send,
+    > {
+        if !self.allow_outbound {
+            return Box::new(async { Err(wasmtime_wasi_http::Error::HttpRequestDenied) });
+        }
+        wasmtime_wasi_http::default_hooks().send_request(request, options, fut)
+    }
+}
+
 pub struct PluginHostState {
     pub wasi_ctx: WasiCtx,
+    pub wasi_http_ctx: WasiHttpCtx,
+    pub http_hooks: PluginHttpHooks,
     pub resource_table: ResourceTable,
     pub limits: PluginLimiter,
     pub proxy: Option<ProxyPluginContext>,
     pub plugin_name: String,
-    pub data_folder: PathBuf,
     pub plugin: Option<Weak<WasmPlugin>>,
     pub killed: Arc<AtomicBool>,
     // Translations registered before the plugin's name is known, which is their namespace
@@ -113,38 +143,26 @@ pub struct PluginHostState {
 
 impl Default for PluginHostState {
     fn default() -> Self {
-        Self::new(String::new(), PathBuf::new(), None)
+        Self::new(String::new(), None)
     }
 }
 
 impl PluginHostState {
     #[must_use]
-    pub fn new(
-        plugin_name: String,
-        data_folder: PathBuf,
-        proxy: Option<ProxyPluginContext>,
-    ) -> Self {
-        let mut wasi = WasiCtxBuilder::new();
-        wasi.inherit_stdout().inherit_stderr();
-        if !data_folder.as_os_str().is_empty()
-            && let Err(e) = wasi.preopened_dir(&data_folder, DATA_DIR, FsPerms::ReadWrite)
-        {
-            tracing::warn!(
-                "Plugin '{}' gets no data folder; '{}' could not be opened: {}",
-                plugin_name,
-                data_folder.display(),
-                e
-            );
-        }
+    pub fn new(plugin_name: String, proxy: Option<ProxyPluginContext>) -> Self {
         let mut resource_table = ResourceTable::new();
         resource_table.set_max_capacity(MAX_RESOURCES);
         Self {
-            wasi_ctx: wasi.build(),
+            wasi_ctx: WasiCtxBuilder::new()
+                .inherit_stdout()
+                .inherit_stderr()
+                .build(),
+            wasi_http_ctx: WasiHttpCtx::new(),
+            http_hooks: PluginHttpHooks::default(),
             resource_table,
             limits: PluginLimiter::new(usize::MAX),
             proxy,
             plugin_name,
-            data_folder,
             plugin: None,
             killed: Arc::new(AtomicBool::new(false)),
             early_translations: Some(Vec::new()),
@@ -232,6 +250,16 @@ impl WasiView for PluginHostState {
         WasiCtxView {
             ctx: &mut self.wasi_ctx,
             table: &mut self.resource_table,
+        }
+    }
+}
+
+impl WasiHttpView for PluginHostState {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            ctx: &mut self.wasi_http_ctx,
+            table: &mut self.resource_table,
+            hooks: &mut self.http_hooks,
         }
     }
 }

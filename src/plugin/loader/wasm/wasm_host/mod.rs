@@ -13,19 +13,15 @@ use tokio::sync::{Notify, oneshot};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store, UpdateDeadline};
 
+use crate::config::PluginConfig;
 use crate::plugin::api::{PluginContext, PluginMetadata};
 use concurrent_store::{LegacyStore, LegacySyncReentry, StoreMode, TokioSpawner};
 use state::{PluginHostState, PluginLimiter, ProxyPluginContext};
 
-/// The folder a plugin file gets as /data. It is kept next to the plugin files, so it follows
-/// plugins.plugin_dir, and its name is cleaned up so a file like "...wasm" cannot point it at
-/// ".." or ".".
-pub fn data_folder(path: &Path) -> PathBuf {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    path.parent()
-        .unwrap_or(Path::new("."))
-        .join("data")
-        .join(crate::i18n::namespace(&stem))
+/// The folder a plugin gets as /data, named after the plugin with anything but letters, digits,
+/// '-' and '_' replaced
+pub fn data_folder(data_root: &Path, name: &str) -> PathBuf {
+    data_root.join(crate::plugin::sanitize_plugin_dir_name(name))
 }
 
 #[derive(Error, Debug)]
@@ -50,25 +46,10 @@ pub enum PluginInitError {
 
 const EPOCH_TICK: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Copy, Debug)]
-pub struct PluginLimits {
-    pub max_memory_bytes: usize,
-    pub call_timeout: Duration,
-}
-
-impl From<&crate::config::PluginConfig> for PluginLimits {
-    fn from(config: &crate::config::PluginConfig) -> Self {
-        Self {
-            max_memory_bytes: usize::try_from(config.max_memory_mb.saturating_mul(1024 * 1024))
-                .unwrap_or(usize::MAX),
-            call_timeout: Duration::from_millis(config.call_timeout_ms),
-        }
-    }
-}
-
 pub fn setup_linker(engine: &Engine) -> wasmtime::Result<Linker<PluginHostState>> {
     let mut linker = Linker::<PluginHostState>::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+    wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
     wit::Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut PluginHostState| state)?;
     Ok(linker)
 }
@@ -364,11 +345,12 @@ pub struct PluginRuntime {
     engine: Engine,
     linker: Linker<PluginHostState>,
     spawner: Arc<TokioSpawner>,
-    limits: PluginLimits,
+    settings: PluginConfig,
+    data_root: PathBuf,
 }
 
 impl PluginRuntime {
-    pub fn new(limits: PluginLimits) -> Result<Self, PluginInitError> {
+    pub fn new(settings: PluginConfig, data_root: PathBuf) -> Result<Self, PluginInitError> {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
         config.wasm_component_model_async(true);
@@ -395,7 +377,8 @@ impl PluginRuntime {
             engine,
             linker,
             spawner,
-            limits,
+            settings,
+            data_root,
         })
     }
 
@@ -426,11 +409,9 @@ impl PluginRuntime {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let data_folder = data_folder(path);
-        let _ = fs::create_dir_all(&data_folder);
 
-        let mut state = PluginHostState::new(filename, data_folder, proxy);
-        state.limits = PluginLimiter::new(self.limits.max_memory_bytes);
+        let mut state = PluginHostState::new(filename, proxy);
+        state.limits = PluginLimiter::new(self.settings.memory_limit(None).unwrap_or(usize::MAX));
         let killed = state.killed.clone();
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
@@ -442,7 +423,7 @@ impl PluginRuntime {
                 UpdateDeadline::Yield(1)
             })
         });
-        let timeout = self.limits.call_timeout;
+        let timeout = Duration::from_millis(self.settings.call_timeout_ms);
 
         let plugin = tokio::time::timeout(
             timeout,
@@ -484,9 +465,25 @@ impl PluginRuntime {
             authors: raw_meta.authors,
             description: raw_meta.description,
             dependencies: raw_meta.dependencies,
+            permissions: Vec::new(),
         };
 
-        store.data_mut().plugin_name = raw_meta.name;
+        let data_folder = data_folder(&self.data_root, &metadata.name);
+        let sandbox = crate::plugin::permissions::sandbox(
+            &self.settings,
+            &metadata.name,
+            &metadata.permissions,
+            &data_folder,
+            state::DATA_DIR,
+        );
+        let state = store.data_mut();
+        state.wasi_ctx = sandbox.wasi;
+        state.http_hooks.allow_outbound = sandbox.http_outbound;
+        state.limits.memory_limit = self
+            .settings
+            .memory_limit(Some(&metadata.name))
+            .unwrap_or(usize::MAX);
+        state.plugin_name = raw_meta.name;
         let early_translations = store.data_mut().take_early_translations();
 
         let legacy_store = concurrent_store::start_legacy_store(

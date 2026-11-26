@@ -134,10 +134,24 @@ log_pings = false
 [plugins]
 enabled = true
 plugin_dir = "./plugins"
-# Memory a single plugin may use, in MB
-max_memory_mb = 256
+# Memory a single plugin may use, in MB; unlimited when not set
+# max_memory_mb = 256
 # A plugin call taking longer than this, in milliseconds, disables the plugin
 call_timeout_ms = 5000
+# Permissions no plugin gets, e.g. "fs.read.data", "fs.write.data", "network.dns", "network.tcp",
+# "network.udp", "network.outbound", "http.outbound", "sys.env" or "sys.env.<NAME>"
+blocked_permissions = []
+# Give plugins all of the proxy's environment variables
+inherit_env = false
+# Let plugin sockets reach only 127.0.0.1 and ::1
+loopback_only = false
+# Settings for one plugin, by the name it reports, e.g.
+# [plugins.overrides.my-plugin]
+# enabled = true
+# max_memory_mb = 64
+# blocked_permissions = ["fs.write.data"]
+# loopback_only = true
+# environment = { API_URL = "http://127.0.0.1:8080" }
 
 [permissions]
 # Group every player is in

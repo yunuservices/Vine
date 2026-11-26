@@ -114,16 +114,89 @@ pub struct PluginConfig {
     pub enabled: bool,
     #[serde(default = "default_plugins_dir")]
     pub plugin_dir: String,
-    /// Linear memory a single plugin may allocate
-    #[serde(default = "default_plugin_memory_mb")]
-    pub max_memory_mb: u64,
+    /// Linear memory a single plugin may allocate, in MB; unlimited when not set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_memory_mb: Option<u64>,
     /// A plugin call running longer than this disables the plugin
     #[serde(default = "default_plugin_call_timeout_ms")]
     pub call_timeout_ms: u64,
+    /// Permissions no plugin gets, even when it asks for them
+    #[serde(default)]
+    pub blocked_permissions: Vec<String>,
+    /// Hand plugins every environment variable of the proxy
+    #[serde(default)]
+    pub inherit_env: bool,
+    /// Let plugin sockets reach only loopback addresses
+    #[serde(default)]
+    pub loopback_only: bool,
+    /// Settings for single plugins, by the name they report
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub overrides: HashMap<String, PluginOverride>,
 }
 
-fn default_plugin_memory_mb() -> u64 {
-    256
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginOverride {
+    pub enabled: bool,
+    pub max_memory_mb: Option<u64>,
+    /// Blocked for this plugin on top of plugins.blocked_permissions
+    pub blocked_permissions: Vec<String>,
+    pub loopback_only: Option<bool>,
+    /// Environment variables this plugin sees
+    pub environment: HashMap<String, String>,
+}
+
+impl Default for PluginOverride {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_memory_mb: None,
+            blocked_permissions: Vec::new(),
+            loopback_only: None,
+            environment: HashMap::new(),
+        }
+    }
+}
+
+impl PluginConfig {
+    /// Memory limit in bytes for the named plugin, or the most any plugin gets without a name;
+    /// None is unlimited
+    pub fn memory_limit(&self, name: Option<&str>) -> Option<usize> {
+        let mb = match name {
+            Some(name) => self
+                .overrides
+                .get(name)
+                .and_then(|o| o.max_memory_mb)
+                .or(self.max_memory_mb),
+            None => self.max_memory_mb.map(|global| {
+                self.overrides
+                    .values()
+                    .filter_map(|o| o.max_memory_mb)
+                    .fold(global, u64::max)
+            }),
+        }?;
+        Some(usize::try_from(mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX))
+    }
+
+    fn warnings(&self, warnings: &mut Vec<String>) {
+        let lists = std::iter::once((
+            "plugins.blocked_permissions".to_string(),
+            &self.blocked_permissions,
+        ))
+        .chain(self.overrides.iter().map(|(name, o)| {
+            (
+                format!("plugins.overrides.{name}.blocked_permissions"),
+                &o.blocked_permissions,
+            )
+        }));
+        for (field, list) in lists {
+            for permission in list {
+                if !crate::plugin::permissions::is_known(permission) {
+                    warnings.push(format!("{field} lists unknown permission '{permission}'"));
+                }
+            }
+        }
+    }
 }
 
 fn default_plugin_call_timeout_ms() -> u64 {
@@ -139,8 +212,12 @@ impl Default for PluginConfig {
         Self {
             enabled: true,
             plugin_dir: default_plugins_dir(),
-            max_memory_mb: default_plugin_memory_mb(),
+            max_memory_mb: None,
             call_timeout_ms: default_plugin_call_timeout_ms(),
+            blocked_permissions: Vec::new(),
+            inherit_env: false,
+            loopback_only: false,
+            overrides: HashMap::new(),
         }
     }
 }
@@ -915,6 +992,7 @@ impl Config {
                 warnings.push(format!("routing.try lists '{name}' more than once"));
             }
         }
+        self.plugins.warnings(&mut warnings);
         warnings
     }
 

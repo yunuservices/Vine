@@ -1,6 +1,7 @@
 mod admin;
 pub mod api;
 pub mod loader;
+pub mod permissions;
 
 pub use api::*;
 pub use loader::wasm::WasmPlugin;
@@ -51,6 +52,26 @@ pub const MAX_EVENT_HANDLERS: usize = 256;
 /// Command names and aliases a plugin may register
 pub const MAX_COMMAND_NAMES: usize = 64;
 
+/// Turns a plugin name into a single folder name under plugins/data
+pub fn sanitize_plugin_dir_name(name: &str) -> String {
+    let sanitized: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_matches('_');
+    if trimmed.is_empty() {
+        "unnamed_plugin".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub struct PluginManager {
     plugins_dir: PathBuf,
     loader: WasmPluginLoader,
@@ -66,9 +87,9 @@ pub struct PluginManager {
 impl PluginManager {
     pub fn new(
         plugins_dir: PathBuf,
-        limits: loader::wasm::PluginLimits,
+        settings: crate::config::PluginConfig,
     ) -> Result<Arc<Self>, loader::wasm::wasm_host::PluginInitError> {
-        let loader = WasmPluginLoader::new(limits)?;
+        let loader = WasmPluginLoader::new(settings, plugins_dir.join("data"))?;
         Ok(Arc::new(Self {
             plugins_dir,
             loader,
@@ -273,7 +294,8 @@ impl PluginManager {
             if path.is_file() && self.loader.can_load(&path) {
                 info!("Loading plugin from '{}'...", path.display());
                 match self.load_plugin(&path).await {
-                    Ok(_) => count += 1,
+                    Ok(Some(_)) => count += 1,
+                    Ok(None) => {}
                     Err(e) => error!("{}", e),
                 }
             }
@@ -283,37 +305,64 @@ impl PluginManager {
         Ok(count)
     }
 
-    async fn load_plugin(&self, path: &Path) -> Result<PluginMetadata, String> {
-        // Files like Foo.wasm and foo.wasm would share a data folder
-        let data_folder = loader::wasm::wasm_host::data_folder(path);
-        if let Some(other) = self
-            .loaded_plugins
-            .read()
-            .await
-            .iter()
-            .find(|loaded| loader::wasm::wasm_host::data_folder(&loaded.path) == data_folder)
-        {
-            return Err(format!(
-                "Plugin '{}' would share its data folder with '{}', which is already loaded",
-                path.display(),
-                other.path.display()
-            ));
-        }
+    async fn load_plugin(&self, path: &Path) -> Result<Option<PluginMetadata>, String> {
         let (plugin, metadata) = self
             .loader
             .load(path, self.proxy_ctx.get().cloned())
             .await
             .map_err(|e| format!("Failed to load plugin '{}': {}", path.display(), e))?;
-        if self.name_taken(&metadata.name, None).await {
+        if let Err(e) = self.check_new_plugin(&metadata, path, None).await {
             plugin.shutdown().await;
+            return Err(e);
+        }
+        if !self.is_enabled(&metadata.name) {
+            plugin.shutdown().await;
+            info!(
+                "Skipping plugin '{}', which plugins.overrides turns off",
+                metadata.name
+            );
+            return Ok(None);
+        }
+        self.enable_plugin(plugin, path.to_path_buf()).await?;
+        Ok(Some(metadata))
+    }
+
+    fn is_enabled(&self, name: &str) -> bool {
+        self.loader
+            .settings()
+            .overrides
+            .get(name)
+            .is_none_or(|o| o.enabled)
+    }
+
+    /// Refuses a plugin whose name, or data folder, a loaded plugin other than `replacing` has
+    async fn check_new_plugin(
+        &self,
+        metadata: &PluginMetadata,
+        path: &Path,
+        replacing: Option<&str>,
+    ) -> Result<(), String> {
+        if self.name_taken(&metadata.name, replacing).await {
             return Err(format!(
                 "Plugin '{}' from '{}' is already loaded",
                 metadata.name,
                 path.display()
             ));
         }
-        self.enable_plugin(plugin, path.to_path_buf()).await?;
-        Ok(metadata)
+        let folder = sanitize_plugin_dir_name(&metadata.name);
+        if let Some(other) = self.loaded_plugins.read().await.iter().find(|loaded| {
+            Some(loaded.plugin.metadata.name.as_str()) != replacing
+                && sanitize_plugin_dir_name(&loaded.plugin.metadata.name)
+                    .eq_ignore_ascii_case(&folder)
+        }) {
+            return Err(format!(
+                "Plugin '{}' from '{}' would share its data folder with '{}', which is already loaded",
+                metadata.name,
+                path.display(),
+                other.plugin.metadata.name
+            ));
+        }
+        Ok(())
     }
 
     async fn enable_plugin(&self, plugin: Arc<WasmPlugin>, path: PathBuf) -> Result<(), String> {
@@ -433,11 +482,15 @@ impl PluginManager {
             .load(&path, self.proxy_ctx.get().cloned())
             .await
             .map_err(|e| format!("Failed to reload plugin '{}': {}", name, e))?;
-        if self.name_taken(&metadata.name, Some(name)).await {
+        if let Err(e) = self.check_new_plugin(&metadata, &path, Some(name)).await {
+            plugin.shutdown().await;
+            return Err(format!("Failed to reload plugin '{name}': {e}"));
+        }
+        if !self.is_enabled(&metadata.name) {
             plugin.shutdown().await;
             return Err(format!(
-                "Plugin '{}' now reports the name '{}', which is already loaded",
-                name, metadata.name
+                "Plugin '{}' is turned off in plugins.overrides",
+                metadata.name
             ));
         }
         self.unload_plugin(name).await;
@@ -1046,7 +1099,7 @@ mod tests {
         let session_manager = Arc::new(SessionManager::new());
         let manager = PluginManager::new(
             temp_dir.path().to_path_buf(),
-            (&crate::config::PluginConfig::default()).into(),
+            crate::config::PluginConfig::default(),
         )
         .expect("failed to create manager");
         manager.init_proxy_context(config, session_manager, dispatcher);
@@ -1065,7 +1118,7 @@ mod tests {
         let session_manager = Arc::new(SessionManager::new());
         let manager = PluginManager::new(
             temp_dir.path().to_path_buf(),
-            (&crate::config::PluginConfig::default()).into(),
+            crate::config::PluginConfig::default(),
         )
         .expect("failed to create manager");
         manager.init_proxy_context(config, session_manager, dispatcher);
@@ -1196,6 +1249,7 @@ mod tests {
             authors: vec!["Author1".to_string()],
             description: Some("A test plugin".to_string()),
             dependencies: vec!["other-plugin".to_string()],
+            permissions: Vec::new(),
         };
 
         let json = serde_json::to_string(&meta).expect("serialization failed");

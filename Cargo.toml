@@ -12,6 +12,8 @@ pumpkin-command = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "82705d
 pumpkin-plugin-runtime = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "82705d5362681d091bbec928013989d51e7895ec" }
 wasmtime = { version = "50.0.3", default-features = false, features = ["runtime", "component-model", "component-model-async", "async", "cache", "cranelift", "gc", "gc-drc", "threads", "std"] }
 wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2", "p3"] }
+wasmtime-wasi-http = { version = "50.0.3", default-features = false, features = ["p2", "default-send-request"] }
+hyper = { version = "1.11", default-features = false }
 
 tokio = { version = "1.53", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
