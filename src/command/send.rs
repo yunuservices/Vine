@@ -174,9 +174,10 @@ impl CommandExecutor<ProxyCommandSource> for SendCommandExecutor {
                 command_error(source.tr("vine.command.send.not_online", &[&target]))
             })?;
             if !destination.send(&session) {
-                return Err(command_error(
-                    source.tr("vine.command.send.transfer_unsupported", &[&session.username]),
-                ));
+                return Err(command_error(source.tr(
+                    "vine.command.send.transfer_unsupported",
+                    &[&session.username],
+                )));
             }
             source.reply("vine.command.send.sent", &[&session.username, &label]);
             return Ok(1);

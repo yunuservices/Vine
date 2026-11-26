@@ -10,12 +10,16 @@ use crate::console::{strip_formatting_codes, translate_color_codes};
 use crate::i18n::translate;
 use crate::session::{PlayerAction, send_reliably};
 
-fn kick(context: &CommandContext<ProxyCommandSource>, reason: Option<&str>) -> CommandExecutorResult {
+fn kick(
+    context: &CommandContext<ProxyCommandSource>,
+    reason: Option<&str>,
+) -> CommandExecutorResult {
     let source = &context.source;
     let name = StringArgumentType::get(context, "player")?;
-    let session = source.session_manager.get_session(name).ok_or_else(|| {
-        command_error(source.tr("vine.command.send.not_online", &[&name]))
-    })?;
+    let session = source
+        .session_manager
+        .get_session(name)
+        .ok_or_else(|| command_error(source.tr("vine.command.send.not_online", &[&name])))?;
     let reason = match reason.map(str::trim).filter(|r| !r.is_empty()) {
         Some(reason) => translate_color_codes(reason),
         None => translate(session.effective_locale(), "vine.command.kick.reason", &[]),

@@ -586,6 +586,11 @@ fn host_info() -> &'static HostInfo {
     })
 }
 
+/// The operating system's name and version
+pub fn host_os() -> String {
+    host_info().os.clone()
+}
+
 fn used_ram_mb() -> u64 {
     if !sysinfo::IS_SUPPORTED_SYSTEM {
         return 0;
@@ -654,7 +659,10 @@ fn online_players_telemetry(
 }
 
 /// Every online player as a session ended now, for the shutdown notice
-fn ended_by_shutdown(session_manager: &SessionManager, salt: &[u8; 32]) -> Vec<PlayerTelemetryInfo> {
+fn ended_by_shutdown(
+    session_manager: &SessionManager,
+    salt: &[u8; 32],
+) -> Vec<PlayerTelemetryInfo> {
     let now = unix_now();
     let mut players: Vec<_> = session_manager
         .completed_sessions()
@@ -1347,9 +1355,17 @@ mod tests {
 
     #[tokio::test]
     async fn backend_topology_collection_and_tcp_probe() {
-        let self_pub = hex::encode(SigningKey::from_bytes(&[1u8; 32]).verifying_key().to_bytes());
-        let lobby_pub = hex::encode(SigningKey::from_bytes(&[2u8; 32]).verifying_key().to_bytes())
-            .to_ascii_uppercase();
+        let self_pub = hex::encode(
+            SigningKey::from_bytes(&[1u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        let lobby_pub = hex::encode(
+            SigningKey::from_bytes(&[2u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        )
+        .to_ascii_uppercase();
 
         let live = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let live_addr = live.local_addr().unwrap().to_string();

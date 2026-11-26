@@ -52,7 +52,10 @@ impl CommandExecutor<ProxyCommandSource> for EndWithReasonExecutor {
     }
 }
 
-pub fn register(dispatcher: &mut RawCommandDispatcher<ProxyCommandSource>, runtime: Arc<CommandRuntime>) {
+pub fn register(
+    dispatcher: &mut RawCommandDispatcher<ProxyCommandSource>,
+    runtime: Arc<CommandRuntime>,
+) {
     dispatcher.register_with_aliases(
         command("end", "Disconnects every player and stops the proxy")
             .requires(console_only)

@@ -21,9 +21,10 @@ impl CommandExecutor<ProxyCommandSource> for FindExecutor {
             ));
         }
         let name = StringArgumentType::get(context, "player")?;
-        let session = source.session_manager.get_session(name).ok_or_else(|| {
-            command_error(source.tr("vine.command.send.not_online", &[&name]))
-        })?;
+        let session = source
+            .session_manager
+            .get_session(name)
+            .ok_or_else(|| command_error(source.tr("vine.command.send.not_online", &[&name])))?;
 
         let unknown = source.tr("vine.command.find.unknown", &[]);
         let view_distance = session.view_distance.map_or_else(
@@ -50,12 +51,15 @@ impl CommandExecutor<ProxyCommandSource> for FindExecutor {
 
 pub fn register(dispatcher: &mut RawCommandDispatcher<ProxyCommandSource>) {
     dispatcher.register(
-        command("find", "Shows where an online player is and how they connected")
-            .requires(Requirement::from(PERMISSION))
-            .then(
-                argument("player", StringArgumentType::SingleWord)
-                    .suggests(OnlinePlayers)
-                    .executes(FindExecutor),
-            ),
+        command(
+            "find",
+            "Shows where an online player is and how they connected",
+        )
+        .requires(Requirement::from(PERMISSION))
+        .then(
+            argument("player", StringArgumentType::SingleWord)
+                .suggests(OnlinePlayers)
+                .executes(FindExecutor),
+        ),
     );
 }

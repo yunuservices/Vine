@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
 use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::broadcast;
@@ -141,9 +141,8 @@ impl ProxyServer {
                     if !config_path.exists() {
                         return Err(format!("'{}' does not exist", config_path.display()));
                     }
-                    let config = Arc::new(
-                        Config::load_or_create(&config_path).map_err(|e| e.to_string())?,
-                    );
+                    let config =
+                        Arc::new(Config::load_or_create(&config_path).map_err(|e| e.to_string())?);
                     let changed = needs_restart(&read::<Arc<Config>>(&live_config), &config);
                     if !changed.is_empty() {
                         warn!(
@@ -235,12 +234,7 @@ impl ProxyServer {
             .unwrap_or(0);
         info!("Servers:");
         for (name, server) in servers {
-            let role = match startup
-                .routing
-                .try_servers
-                .iter()
-                .position(|n| n == name)
-            {
+            let role = match startup.routing.try_servers.iter().position(|n| n == name) {
                 Some(0) => " (joined first)".to_string(),
                 Some(i) => format!(" (tried #{})", i + 1),
                 None => String::new(),
@@ -361,10 +355,7 @@ impl ProxyServer {
         });
 
         if startup.plugins.enabled {
-            debug!(
-                "Loading plugins from '{}'...",
-                startup.plugins.plugin_dir
-            );
+            debug!("Loading plugins from '{}'...", startup.plugins.plugin_dir);
             if let Err(e) = self.plugin_manager.load_plugins().await {
                 error!("Failed to load plugins: {}", e);
             }
@@ -489,8 +480,7 @@ impl ProxyServer {
             let reason = translate(session.effective_locale(), "vine.shutdown", &[]);
             send_reliably(&session.action_tx, PlayerAction::Disconnect(reason));
         }
-        let deadline = tokio::time::Instant::now()
-            + Duration::from_secs(timeout_secs.max(1));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(1));
         while self.session_manager.count() > 0 && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

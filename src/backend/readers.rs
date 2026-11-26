@@ -360,7 +360,8 @@ impl Session {
             self.session_manager
                 .update_client_information(&self.username, &locale, view_distance);
         } else if let Some(brand) = client_brand(&raw_packet, current, version) {
-            self.session_manager.update_client_brand(&self.username, brand);
+            self.session_manager
+                .update_client_brand(&self.username, brand);
         }
         let mut completion = None;
         let entered = serverbound_transition(current, raw_packet.id, version);

@@ -90,5 +90,10 @@
   "vine.command.vine.server_tried": " [tried #%s]",
   "vine.command.vine.server_key": " [key pinned]",
   "vine.command.vine.reloaded": "§aReloaded the configuration (%s servers, players join %s).",
-  "vine.command.vine.reload_failed": "§cCould not reload the configuration: %s"
+  "vine.command.vine.reload_failed": "§cCould not reload the configuration: %s",
+  "vine.command.vine.linking": "Asking Pumpkin Account for a link code...",
+  "vine.command.vine.link": "Pumpkin Account link\n  Code: %s (expires in %sm)\n  Claim: %s\n  Key: %s",
+  "vine.command.vine.link_backends": "  Topology: %s backend(s) reported",
+  "vine.command.vine.link_telemetry_off": "  Telemetry is off ([telemetry] enabled = false); turn it on to see live stats, topology and sessions.",
+  "vine.command.vine.link_failed": "§cCould not get a link code: %s"
 }
