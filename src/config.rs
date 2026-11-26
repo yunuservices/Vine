@@ -86,12 +86,17 @@ fn generate_forwarding_secret() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
     pub network: NetworkConfig,
+    #[serde(default)]
     pub motd: MotdConfig,
+    #[serde(default)]
     pub security: SecurityConfig,
+    #[serde(default)]
     pub routing: RoutingConfig,
+    #[serde(default = "default_servers")]
     pub servers: HashMap<String, BackendConfig>,
     #[serde(default)]
     pub telemetry: TelemetryConfig,
@@ -141,6 +146,7 @@ impl Default for PluginConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ServerConfig {
     /// Address and port for the proxy to listen on
     pub bind_address: String,
@@ -195,6 +201,30 @@ pub struct ServerConfig {
 
 fn default_brand() -> String {
     "{backend} (Vine)".to_string()
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind_address: "0.0.0.0:25565".to_string(),
+            online_mode: true,
+            prevent_proxy_connections: false,
+            compression_threshold: 256,
+            compression_level: default_compression_level(),
+            shutdown_timeout_secs: default_shutdown_timeout(),
+            forwarding_secret_file: default_forwarding_secret_file(),
+            vine_key_file: default_vine_key_file(),
+            force_key_authentication: true,
+            default_locale: default_locale(),
+            accept_transfers: false,
+            kick_existing_players: false,
+            bungee_plugin_message_channel: true,
+            brand: default_brand(),
+            min_version: String::new(),
+            max_version: String::new(),
+            versions: VersionRange::default(),
+        }
+    }
 }
 
 impl ServerConfig {
@@ -308,6 +338,7 @@ impl Default for NetworkConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MotdConfig {
     /// Server list description; use \n for a second line
     pub text: String,
@@ -315,10 +346,10 @@ pub struct MotdConfig {
     pub max_players: u32,
     /// Version text clients Vine does not support see in the server list; empty for
     /// "Vine <supported versions>"
-    #[serde(default)]
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub version_name: String,
     /// Protocol reported to clients Vine does not support; 0 for the newest one Vine supports
-    #[serde(default)]
+    #[serde(skip_serializing_if = "is_zero")]
     pub protocol_version: i32,
     /// Optional sample player list shown on hover in server list
     pub sample_players: Vec<String>,
@@ -328,6 +359,24 @@ pub struct MotdConfig {
     /// Whether to show the player sample list on hover in the multiplayer menu
     #[serde(default = "default_true")]
     pub show_sample_players: bool,
+}
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+impl Default for MotdConfig {
+    fn default() -> Self {
+        Self {
+            text: "A Vine Server".to_string(),
+            max_players: 100,
+            version_name: String::new(),
+            protocol_version: 0,
+            sample_players: Vec::new(),
+            icon_path: None,
+            show_sample_players: true,
+        }
+    }
 }
 
 impl MotdConfig {
@@ -344,6 +393,7 @@ impl MotdConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SecurityConfig {
     /// Enable connection rate limiting per IP
     pub rate_limit_enabled: bool,
@@ -351,7 +401,7 @@ pub struct SecurityConfig {
     pub max_connections_per_sec: u32,
     /// Burst allowance for new connections
     pub connection_burst: u32,
-    /// Maximum packets per second from a single client before being kicked for flooding
+    /// Maximum packets per second from a single client before being kicked for flooding (0 = off)
     pub max_packets_per_sec: u32,
     /// Maximum bytes per second a single client may send, counted once decompressed (0 = off)
     #[serde(default = "default_max_bytes_per_sec")]
@@ -364,10 +414,27 @@ pub struct SecurityConfig {
     #[serde(default = "default_tab_complete_interval_ms")]
     pub tab_complete_interval_ms: u64,
     /// Maximum packet size a logged-in client may send, in bytes, both on the wire and once
-    /// inflated (default 2MB; the wire size is capped at the protocol maximum of 2097151)
+    /// inflated (default 2MB; the wire size is capped at the protocol maximum of 2097151;
+    /// 0 = the protocol maximum)
     pub max_packet_size: usize,
     /// Enforce strict Minecraft username validation (^[a-zA-Z0-9_]{2,16}$)
     pub validate_usernames: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            rate_limit_enabled: true,
+            max_connections_per_sec: 5,
+            connection_burst: 10,
+            max_packets_per_sec: 500,
+            max_bytes_per_sec: default_max_bytes_per_sec(),
+            command_interval_ms: default_command_interval_ms(),
+            tab_complete_interval_ms: default_tab_complete_interval_ms(),
+            max_packet_size: 2 * 1024 * 1024,
+            validate_usernames: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -387,6 +454,27 @@ pub struct RoutingConfig {
     /// Move players on to the next server when one cannot be reached or drops them
     #[serde(default = "default_true")]
     pub try_fallback_on_connect_failure: bool,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            try_servers: vec!["lobby".to_string(), "survival".to_string()],
+            default_server: String::new(),
+            fallback_server: None,
+            forced_hosts: HashMap::from([
+                (
+                    "survival.example.com".to_string(),
+                    ServerList::One("survival".to_string()),
+                ),
+                (
+                    "vanilla.example.com".to_string(),
+                    ServerList::Many(vec!["vanilla".to_string(), "lobby".to_string()]),
+                ),
+            ]),
+            try_fallback_on_connect_failure: true,
+        }
+    }
 }
 
 impl RoutingConfig {
@@ -446,10 +534,11 @@ impl ServerList {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardingMode {
     /// Plain connection without forwarding info (for Vanilla servers in offline-mode)
+    #[default]
     None,
     /// BungeeCord IP forwarding (for Bukkit, Spigot, PaperMC with bungeecord: true)
     BungeeCord,
@@ -464,9 +553,15 @@ pub struct BackendConfig {
     /// Address of backend server (e.g. "127.0.0.1:25566")
     pub address: String,
     /// Forwarding mode to use when connecting to this backend
+    #[serde(default)]
     pub forwarding: ForwardingMode,
     /// Secret key required if forwarding mode is Velocity
+    #[serde(default)]
     pub secret: Option<String>,
+    /// Hex Ed25519 telemetry public key of this backend, so the telemetry service can verify
+    /// that it sits behind this proxy
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
     /// Optional custom 64x64 PNG status icon path for this backend / virtual host
     #[serde(default)]
     pub icon_path: Option<String>,
@@ -501,6 +596,9 @@ pub struct TelemetryConfig {
     /// Public server/proxy name displayed on the analytics dashboard if public is true.
     #[serde(default)]
     pub server_name: Option<String>,
+    /// Hex Ed25519 telemetry public key of the Vine proxy in front of this one, if any
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_public_key: Option<String>,
 }
 
 impl Default for TelemetryConfig {
@@ -511,12 +609,17 @@ impl Default for TelemetryConfig {
             interval_secs: 300,
             public: false,
             server_name: None,
+            upstream_public_key: None,
         }
     }
 }
 
 /// The file written on first start; it is also what `Config::default()` returns
 const DEFAULT_CONFIG: &str = include_str!("default-vine.toml");
+
+fn default_servers() -> HashMap<String, BackendConfig> {
+    Config::default().servers
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -697,12 +800,11 @@ impl Config {
             errors.push("server.min_version is newer than server.max_version".to_string());
         }
         let security = &self.security;
-        if security.max_packets_per_sec == 0 {
-            errors.push("security.max_packets_per_sec must be at least 1".to_string());
-        }
-        if security.max_packet_size < crate::client::LOGIN_PACKET_LIMIT {
+        if security.max_packet_size != 0
+            && security.max_packet_size < crate::client::LOGIN_PACKET_LIMIT
+        {
             errors.push(format!(
-                "security.max_packet_size must be at least {}",
+                "security.max_packet_size must be 0 (the protocol maximum) or at least {}",
                 crate::client::LOGIN_PACKET_LIMIT
             ));
         }
@@ -796,8 +898,11 @@ impl Config {
             );
         }
         let security = &self.security;
-        if security.max_bytes_per_sec != 0 && security.max_bytes_per_sec < security.max_packet_size
-        {
+        let max_packet_size = match security.max_packet_size {
+            0 => crate::protocol::codec::MAX_FRAME_LEN,
+            size => size,
+        };
+        if security.max_bytes_per_sec != 0 && security.max_bytes_per_sec < max_packet_size {
             warnings.push(
                 "security.max_bytes_per_sec is below security.max_packet_size, so a single large \
                  packet gets a player kicked"
@@ -870,6 +975,10 @@ mod tests {
         // A section left out of vine.toml falls back to these, so they must agree with the file
         let template: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
         let defaults = [
+            ("server", toml::Value::try_from(ServerConfig::default())),
+            ("motd", toml::Value::try_from(MotdConfig::default())),
+            ("security", toml::Value::try_from(SecurityConfig::default())),
+            ("routing", toml::Value::try_from(RoutingConfig::default())),
             ("network", toml::Value::try_from(NetworkConfig::default())),
             ("plugins", toml::Value::try_from(PluginConfig::default())),
             (

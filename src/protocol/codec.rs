@@ -132,9 +132,11 @@ impl<R: AsyncRead + Unpin> PacketReader<R> {
         }
     }
 
+    /// A limit of 0 leaves the protocol maximum
     pub fn set_limits(&mut self, max_frame: usize, max_data: usize) {
-        self.max_frame = max_frame.min(MAX_FRAME_LEN);
-        self.max_data = max_data.min(MAX_PACKET_DATA_LEN);
+        let limit = |value: usize, max: usize| if value == 0 { max } else { value.min(max) };
+        self.max_frame = limit(max_frame, MAX_FRAME_LEN);
+        self.max_data = limit(max_data, MAX_PACKET_DATA_LEN);
     }
 
     pub async fn read_packet(&mut self) -> Result<RawPacket, ProtocolError> {

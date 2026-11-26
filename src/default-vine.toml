@@ -42,7 +42,8 @@ max_version = ""
 #                 "bungeecord" Spigot and Paper with bungeecord: true
 #                 "none"       nothing is forwarded; the server must run in offline mode
 # Optional: secret (own velocity or vine secret), icon_path (64x64 PNG), motd (server list text
-# when this server is reached through a forced host)
+# when this server is reached through a forced host), public_key (the backend's telemetry key,
+# so the telemetry service can list it under this proxy)
 [servers.lobby]
 address = "127.0.0.1:25566"
 forwarding = "velocity"
@@ -88,7 +89,7 @@ show_sample_players = true
 rate_limit_enabled = true
 max_connections_per_sec = 5
 connection_burst = 10
-# A client sending more packets than this per second is kicked
+# A client sending more packets than this per second is kicked (0 = off)
 max_packets_per_sec = 500
 # A client sending more bytes than this per second, counted decompressed, is kicked (0 = off)
 max_bytes_per_sec = 4194304
@@ -97,6 +98,7 @@ max_bytes_per_sec = 4194304
 command_interval_ms = 50
 tab_complete_interval_ms = 10
 # Largest packet a player may send, in bytes, both on the wire and once decompressed
+# (0 = the protocol maximum)
 max_packet_size = 2097152
 # Only allow names made of letters, digits and _ (2-16 characters)
 validate_usernames = true
@@ -198,3 +200,5 @@ interval_secs = 300
 # List this proxy in the public directory, under server_name
 public = false
 # server_name = "My Network"
+# Telemetry public key of the Vine proxy in front of this one, when proxies are chained
+# upstream_public_key = "..."

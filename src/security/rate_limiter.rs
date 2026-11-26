@@ -123,7 +123,7 @@ pub enum Flood {
 }
 
 impl PacketRateLimiter {
-    /// `max_bytes_per_sec` of 0 leaves the bytes unlimited
+    /// A limit of 0 leaves that count unlimited
     pub fn new(max_packets_per_sec: u32, max_bytes_per_sec: usize) -> Self {
         Self {
             max_packets_per_sec,
@@ -145,7 +145,7 @@ impl PacketRateLimiter {
 
         self.packet_count += 1;
         self.byte_count = self.byte_count.saturating_add(size);
-        if self.packet_count > self.max_packets_per_sec {
+        if self.max_packets_per_sec != 0 && self.packet_count > self.max_packets_per_sec {
             Some(Flood::Packets)
         } else if self.max_bytes_per_sec != 0 && self.byte_count > self.max_bytes_per_sec {
             Some(Flood::Bytes)
