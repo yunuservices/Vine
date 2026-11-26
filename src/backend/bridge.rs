@@ -143,6 +143,10 @@ impl BackendBridge {
                 info!("Kicking player '{}': {}", bridge.player.username, reason);
                 tunnel.disconnect_client(writer, &reason).await;
             }
+            End::Transferred(transfer) => {
+                info!("Transferring player '{}'", bridge.player.username);
+                tunnel.send_last(writer, Some(transfer)).await;
+            }
             End::Closed => debug!(
                 "Player '{}' disconnected from client side",
                 bridge.player.username

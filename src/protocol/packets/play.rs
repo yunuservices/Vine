@@ -290,6 +290,31 @@ impl Packet for PlayDisconnect {
     }
 }
 
+/// Sends a 1.20.5+ client on to another server
+#[derive(Clone, Debug)]
+pub struct Transfer {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Packet for Transfer {
+    const KIND: PacketKind = PacketKind::Transfer;
+
+    fn read(buf: &mut &[u8], _version: ProtocolVersion) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            host: buf.read_string()?,
+            port: u16::try_from(buf.read_varint()?)
+                .map_err(|_| ProtocolError::Malformed("transfer port out of range".into()))?,
+        })
+    }
+
+    fn write(&self, buf: &mut Vec<u8>, _version: ProtocolVersion) -> Result<(), ProtocolError> {
+        buf.write_string(&self.host);
+        buf.write_varint(i32::from(self.port));
+        Ok(())
+    }
+}
+
 // Before 1.19 this is the generic chat packet with a position byte (1 = system, 2 = action bar)
 #[derive(Clone, Debug)]
 pub struct SystemChat {

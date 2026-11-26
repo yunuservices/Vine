@@ -23,7 +23,7 @@ use crate::plugin::api::ServerConnectedEvent;
 use crate::protocol::packets::login::LoginAcknowledged;
 use crate::protocol::packets::play::{
     ClientboundPluginMessage, CommandSuggestions, PlayKeepAlive, StartConfiguration, SystemChat,
-    write_plugin_message,
+    Transfer, write_plugin_message,
 };
 use crate::protocol::packets::switch::{Leftovers, join_game_sequence};
 use crate::protocol::text::{component_json, parse_message};
@@ -64,6 +64,7 @@ pub(super) struct Served {
 pub(super) enum End {
     Closed,
     Kicked(String),
+    Transferred(Bytes),
 }
 
 enum Event {
@@ -395,6 +396,22 @@ impl Tunnel {
         let encoded = match action {
             PlayerAction::Connect { server_name } => return self.request_switch(server_name),
             PlayerAction::Disconnect(reason) => return Err(End::Kicked(reason)),
+            PlayerAction::Transfer { host, port } => {
+                if self.link != Link::Play {
+                    debug!(
+                        "Not transferring '{}' while it changes servers",
+                        self.session.username
+                    );
+                    return Ok(());
+                }
+                return match encode_packet(&Transfer { host, port }, version) {
+                    Ok(transfer) => Err(End::Transferred(transfer)),
+                    Err(e) => {
+                        debug!("Not transferring '{}': {}", self.session.username, e);
+                        Ok(())
+                    }
+                };
+            }
             PlayerAction::Message(content) => encode_packet(
                 &SystemChat {
                     content: component_json(&content, version),
@@ -884,15 +901,21 @@ impl Tunnel {
     }
 
     /// Sends the kick after everything already queued and closes the connection behind it
-    pub(super) async fn disconnect_client(&self, mut writer: Task, reason: &str) {
+    pub(super) async fn disconnect_client(&self, writer: Task, reason: &str) {
         let locale = self.locale();
-        if let Some(kick) = disconnect_packet(
+        let kick = disconnect_packet(
             self.session.version,
             self.link.clientbound(),
             locale.as_deref(),
             reason,
-        ) {
-            self.client_out.push(kick, None);
+        );
+        self.send_last(writer, kick).await;
+    }
+
+    /// Sends the client one last packet, if any, and closes its connection
+    pub(super) async fn send_last(&self, mut writer: Task, packet: Option<Bytes>) {
+        if let Some(packet) = packet {
+            self.client_out.push(packet, None);
         }
         self.client_out.close();
         if timeout(CLIENT_WRITE_TIMEOUT, writer.join()).await.is_err() {

@@ -16,6 +16,8 @@ pub enum PlayerAction {
     Message(TextComponent),
     /// Disconnect/kick the player with a reason
     Disconnect(String),
+    /// Send a 1.20.5+ player on to another server with a transfer
+    Transfer { host: String, port: u16 },
     /// Send a custom plugin message / payload to the player
     PluginMessage { channel: String, data: Vec<u8> },
     /// Send a plugin message to the backend the player is on
