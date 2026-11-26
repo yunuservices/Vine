@@ -2,7 +2,7 @@ use num_bigint::BigInt;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::{DecodePublicKey, EncodePublicKey};
 use rsa::signature::Verifier;
-use rsa::{Pkcs1v15Encrypt, RsaPrivateKey, RsaPublicKey};
+use rsa::{Pkcs1v15Encrypt, PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
@@ -35,7 +35,7 @@ pub enum AuthError {
 }
 
 pub struct KeyStore {
-    private_key: RsaPrivateKey,
+    private_key: PrivateKey,
     public_key_der: Box<[u8]>,
 }
 
@@ -43,7 +43,7 @@ impl KeyStore {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let mut rng = rand::rng();
         debug!("Generating 1024-bit RSA keypair for proxy encryption...");
-        let private_key = RsaPrivateKey::new(&mut rng, 1024)?;
+        let private_key = PrivateKey::new(&mut rng, 1024)?;
         let public_key = private_key.to_public_key();
         let public_key_der = public_key
             .to_public_key_der()
@@ -84,7 +84,7 @@ pub fn verify_signed_token(
     salt: i64,
     signature: &[u8],
 ) -> bool {
-    let Ok(key) = RsaPublicKey::from_public_key_der(public_key_der) else {
+    let Ok(key) = PublicKey::from_public_key_der(public_key_der) else {
         return false;
     };
     let Ok(signature) = Signature::try_from(signature) else {
@@ -168,7 +168,7 @@ impl IdentifiedKey {
             }
         };
         let (Ok(mojang), Ok(signature)) = (
-            RsaPublicKey::from_public_key_der(YGGDRASIL_SESSION_KEY),
+            PublicKey::from_public_key_der(YGGDRASIL_SESSION_KEY),
             Signature::try_from(self.key.key_signature.as_slice()),
         ) else {
             return false;

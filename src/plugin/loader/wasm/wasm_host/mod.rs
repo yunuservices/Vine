@@ -14,7 +14,7 @@ use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store, UpdateDeadline};
 
 use crate::plugin::api::{PluginContext, PluginMetadata};
-use concurrent_store::{LegacyStore, LegacySyncReentry, TokioSpawner};
+use concurrent_store::{LegacyStore, LegacySyncReentry, StoreMode, TokioSpawner};
 use state::{PluginHostState, PluginLimiter, ProxyPluginContext};
 
 /// The folder a plugin file gets as /data. It is kept next to the plugin files, so it follows
@@ -493,6 +493,7 @@ impl PluginRuntime {
             store,
             reentry,
             Arc::clone(&self.spawner) as Arc<dyn pumpkin_plugin_runtime::RuntimeSpawner>,
+            StoreMode::Concurrent,
         )
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
@@ -513,13 +514,8 @@ impl PluginRuntime {
         let weak = Arc::downgrade(&wasm_plugin);
         wasm_plugin
             .store
-            .call(move |accessor| {
-                Box::pin(async move {
-                    accessor.with(|mut store| {
-                        store.data_mut().plugin = Some(weak);
-                    });
-                    Ok(())
-                })
+            .call(move |state| {
+                state.plugin = Some(weak);
             })
             .await
             .map_err(PluginInitError::InstantiationFailed)?;
