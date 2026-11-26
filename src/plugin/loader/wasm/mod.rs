@@ -11,18 +11,18 @@ pub use wasm_host::{PluginRuntime, WasmPlugin};
 pub struct WasmPluginLoader {
     runtime: tokio::sync::OnceCell<PluginRuntime>,
     settings: PluginConfig,
-    data_root: PathBuf,
+    plugins_dir: PathBuf,
 }
 
 impl WasmPluginLoader {
     pub fn new(
         settings: PluginConfig,
-        data_root: PathBuf,
+        plugins_dir: PathBuf,
     ) -> Result<Self, wasm_host::PluginInitError> {
         Ok(Self {
             runtime: tokio::sync::OnceCell::new(),
             settings,
-            data_root,
+            plugins_dir,
         })
     }
 
@@ -45,7 +45,7 @@ impl WasmPluginLoader {
         let runtime = self
             .runtime
             .get_or_try_init(|| async {
-                PluginRuntime::new(self.settings.clone(), self.data_root.clone())
+                PluginRuntime::new(self.settings.clone(), &self.plugins_dir)
             })
             .await?;
         runtime.init_plugin(path, proxy).await

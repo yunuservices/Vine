@@ -89,7 +89,7 @@ impl PluginManager {
         plugins_dir: PathBuf,
         settings: crate::config::PluginConfig,
     ) -> Result<Arc<Self>, loader::wasm::wasm_host::PluginInitError> {
-        let loader = WasmPluginLoader::new(settings, plugins_dir.join("data"))?;
+        let loader = WasmPluginLoader::new(settings, plugins_dir.clone())?;
         Ok(Arc::new(Self {
             plugins_dir,
             loader,

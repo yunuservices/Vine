@@ -12,7 +12,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{Notify, oneshot};
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Engine, Store, UpdateDeadline};
+use wasmtime::{Cache, CacheConfig, Engine, Store, UpdateDeadline};
 
 use crate::config::PluginConfig;
 use crate::plugin::api::{PluginContext, PluginMetadata};
@@ -354,12 +354,30 @@ pub struct PluginRuntime {
 }
 
 impl PluginRuntime {
-    pub fn new(settings: PluginConfig, data_root: PathBuf) -> Result<Self, PluginInitError> {
+    pub fn new(settings: PluginConfig, plugins_dir: &Path) -> Result<Self, PluginInitError> {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
         config.wasm_component_model_async(true);
         config.concurrency_support(true);
         config.epoch_interruption(true);
+        let cache_dir = plugins_dir.join("cache");
+        match fs::create_dir_all(&cache_dir)
+            .map_err(wasmtime::Error::from)
+            .and_then(|()| std::path::absolute(&cache_dir).map_err(wasmtime::Error::from))
+            .and_then(|cache_dir| {
+                let mut cache = CacheConfig::new();
+                cache.with_directory(cache_dir);
+                Cache::new(cache)
+            }) {
+            Ok(cache) => {
+                config.cache(Some(cache));
+            }
+            Err(e) => tracing::warn!(
+                "Plugins are compiled on every start; '{}' cannot hold compiled plugins: {}",
+                cache_dir.display(),
+                e
+            ),
+        }
 
         let engine = Engine::new(&config).map_err(PluginInitError::EngineCreationFailed)?;
         // A plain thread, since a runaway plugin may be what is starving the async runtime
@@ -382,7 +400,7 @@ impl PluginRuntime {
             linker,
             spawner,
             settings,
-            data_root,
+            data_root: plugins_dir.join("data"),
         })
     }
 
