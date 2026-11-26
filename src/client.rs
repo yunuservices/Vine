@@ -644,6 +644,8 @@ impl ClientHandler {
             protocol_version: client_version.0,
             locale: None,
             locale_override: None,
+            client_brand: None,
+            view_distance: None,
             plugin_waiting: Default::default(),
         }) else {
             warn!(

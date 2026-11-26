@@ -34,25 +34,50 @@ use crate::protocol::{
 };
 use crate::security::{Flood, PacketRateLimiter, RequestSpacing};
 use crate::session::{PlayerAction, SessionManager};
-fn client_locale(
+/// The language and view distance in a client information packet
+fn client_information(
     packet: &crate::protocol::RawPacket,
     phase: Phase,
     version: ProtocolVersion,
-) -> Option<String> {
+) -> Option<(String, u8)> {
     match phase {
         Phase::Config if PacketKind::ConfigClientInformation.matches(packet.id, version) => {
             decode_packet::<ConfigClientInformation>(&packet.payload, version)
                 .ok()
-                .map(|p| p.locale)
+                .map(|p| (p.locale, p.view_distance))
         }
         Phase::Play if PacketKind::ClientInformation.matches(packet.id, version) => {
             decode_packet::<ClientInformation>(&packet.payload, version)
                 .ok()
-                .map(|p| p.locale)
+                .map(|p| (p.locale, p.view_distance))
         }
         _ => None,
     }
 }
+
+/// The brand a client tells its backend, e.g. "vanilla" or "fabric"
+fn client_brand(
+    packet: &crate::protocol::RawPacket,
+    phase: Phase,
+    version: ProtocolVersion,
+) -> Option<String> {
+    let plugin_message = match phase {
+        Phase::Config => PacketKind::ConfigServerboundPluginMessage,
+        Phase::Play => PacketKind::ServerboundPluginMessage,
+        Phase::Login => return None,
+    };
+    if !plugin_message.matches(packet.id, version) {
+        return None;
+    }
+    let (channel, data) = read_plugin_message(&mut &packet.payload[..], version).ok()?;
+    if channel != BRAND_CHANNEL && channel != LEGACY_BRAND_CHANNEL {
+        return None;
+    }
+    let brand = brand_text(&data, version)?;
+    Some(brand.chars().take(MAX_CLIENT_BRAND_LEN).collect())
+}
+
+const MAX_CLIENT_BRAND_LEN: usize = 64;
 
 /// A setting the client told its backend about
 pub(super) enum Setting {
@@ -102,12 +127,7 @@ fn brand_for(
     if template.is_empty() {
         return None;
     }
-    // Before 1.8 the brand is the bare text, without a length in front
-    let backend = if version < ProtocolVersion::V1_8 {
-        std::str::from_utf8(data).ok()?.to_string()
-    } else {
-        (&mut &data[..]).read_string().ok()?
-    };
+    let backend = brand_text(data, version)?;
     let brand = template
         .replace("{backend}", &backend)
         .replace("{server}", server)
@@ -119,6 +139,15 @@ fn brand_for(
         out.write_string(&brand);
     }
     Some(out)
+}
+
+fn brand_text(data: &[u8], version: ProtocolVersion) -> Option<String> {
+    // Before 1.8 the brand is the bare text, without a length in front
+    if version < ProtocolVersion::V1_8 {
+        Some(std::str::from_utf8(data).ok()?.to_string())
+    } else {
+        (&mut &data[..]).read_string().ok()
+    }
 }
 
 // The client's acknowledgements mark every phase change; the backend switches only after
@@ -323,8 +352,11 @@ impl Session {
         let version = self.version;
         let current = *phase;
         let generation = served.generation;
-        if let Some(locale) = client_locale(&raw_packet, current, version) {
-            self.session_manager.update_locale(&self.username, &locale);
+        if let Some((locale, view_distance)) = client_information(&raw_packet, current, version) {
+            self.session_manager
+                .update_client_information(&self.username, &locale, view_distance);
+        } else if let Some(brand) = client_brand(&raw_packet, current, version) {
+            self.session_manager.update_client_brand(&self.username, brand);
         }
         let mut completion = None;
         let entered = serverbound_transition(current, raw_packet.id, version);

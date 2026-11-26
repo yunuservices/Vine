@@ -172,6 +172,8 @@ mod tests {
                 protocol_version: 765,
                 locale: None,
                 locale_override: None,
+                client_brand: None,
+                view_distance: None,
                 plugin_waiting: Default::default(),
             })
             .unwrap();
@@ -186,6 +188,8 @@ mod tests {
                 protocol_version: 765,
                 locale: None,
                 locale_override: None,
+                client_brand: None,
+                view_distance: None,
                 plugin_waiting: Default::default(),
             })
             .unwrap();

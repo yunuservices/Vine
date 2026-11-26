@@ -72,6 +72,10 @@ pub struct PlayerSession {
     pub locale: Option<String>,
     /// Language set by a plugin, which wins over the client's
     pub locale_override: Option<String>,
+    /// Brand the client reported, e.g. `vanilla` or `fabric`
+    pub client_brand: Option<String>,
+    /// View distance the client asked for, in chunks
+    pub view_distance: Option<u8>,
     /// Set while a plugin's kick or switch waits for room in the action queue
     pub plugin_waiting: Arc<AtomicBool>,
 }
@@ -195,11 +199,20 @@ impl SessionManager {
         }
     }
 
-    pub fn update_locale(&self, username: &str, locale: &str) {
+    pub fn update_client_information(&self, username: &str, locale: &str, view_distance: u8) {
         if let Ok(mut lock) = self.sessions.write()
             && let Some(session) = lock.get_mut(&username.to_ascii_lowercase())
         {
             session.locale = Some(locale.to_ascii_lowercase());
+            session.view_distance = Some(view_distance);
+        }
+    }
+
+    pub fn update_client_brand(&self, username: &str, brand: String) {
+        if let Ok(mut lock) = self.sessions.write()
+            && let Some(session) = lock.get_mut(&username.to_ascii_lowercase())
+        {
+            session.client_brand = Some(brand);
         }
     }
 
@@ -306,6 +319,8 @@ mod tests {
                 protocol_version: 769,
                 locale: None,
                 locale_override: None,
+                client_brand: None,
+                view_distance: None,
                 plugin_waiting: Default::default(),
             }
         };
@@ -338,6 +353,8 @@ mod tests {
                 protocol_version: 769,
                 locale: Some("tr_tr".to_string()),
                 locale_override: None,
+                client_brand: None,
+                view_distance: None,
                 plugin_waiting: Default::default(),
             })
             .unwrap();

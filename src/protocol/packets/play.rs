@@ -52,8 +52,37 @@ leading_string_packet!(
     command_length_limit
 );
 leading_string_packet!(ChatMessage, ChatMessage, message);
-leading_string_packet!(ClientInformation, ClientInformation, locale);
-leading_string_packet!(ConfigClientInformation, ConfigClientInformation, locale);
+macro_rules! client_information_packet {
+    ($name:ident) => {
+        #[derive(Clone, Debug)]
+        pub struct $name {
+            pub locale: String,
+            pub view_distance: u8,
+        }
+
+        impl Packet for $name {
+            const KIND: PacketKind = PacketKind::$name;
+
+            fn read(buf: &mut &[u8], _version: ProtocolVersion) -> Result<Self, ProtocolError> {
+                Ok(Self {
+                    locale: buf.read_string_bounded(MAX_CHAT_LEN)?,
+                    view_distance: buf.read_u8()?,
+                })
+            }
+
+            fn write(
+                &self,
+                _buf: &mut Vec<u8>,
+                version: ProtocolVersion,
+            ) -> Result<(), ProtocolError> {
+                read_only(Self::KIND, version)
+            }
+        }
+    };
+}
+
+client_information_packet!(ClientInformation);
+client_information_packet!(ConfigClientInformation);
 
 pub fn chat_length_limit(version: ProtocolVersion) -> usize {
     if version < ProtocolVersion::V1_11 {
