@@ -152,7 +152,14 @@ pub trait WriteExt {
     }
 
     fn write_varint(&mut self, value: i32) {
-        let mut value = value as u32;
+        self.write_var_u32(value as u32);
+    }
+
+    fn write_zigzag_varint(&mut self, value: i32) {
+        self.write_var_u32(((value << 1) ^ (value >> 31)) as u32);
+    }
+
+    fn write_var_u32(&mut self, mut value: u32) {
         loop {
             if value & !SEGMENT_BITS == 0 {
                 self.write_u8(value as u8);
