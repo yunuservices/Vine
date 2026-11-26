@@ -129,6 +129,15 @@ pub struct PluginConfig {
     /// Let plugin sockets reach only loopback addresses
     #[serde(default)]
     pub loopback_only: bool,
+    /// Refuse plugins with an invalid Ed25519 signature
+    #[serde(default)]
+    pub verify_signatures: bool,
+    /// With verify_signatures on, still load plugins without a signature
+    #[serde(default = "default_true")]
+    pub allow_unsigned: bool,
+    /// Hex Ed25519 public keys plugins must be signed with; any key when empty
+    #[serde(default)]
+    pub trusted_public_keys: Vec<String>,
     /// Settings for single plugins, by the name they report
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub overrides: HashMap<String, PluginOverride>,
@@ -138,6 +147,7 @@ pub struct PluginConfig {
 #[serde(default)]
 pub struct PluginOverride {
     pub enabled: bool,
+    pub allow_unsigned: Option<bool>,
     pub max_memory_mb: Option<u64>,
     /// Blocked for this plugin on top of plugins.blocked_permissions
     pub blocked_permissions: Vec<String>,
@@ -150,6 +160,7 @@ impl Default for PluginOverride {
     fn default() -> Self {
         Self {
             enabled: true,
+            allow_unsigned: None,
             max_memory_mb: None,
             blocked_permissions: Vec::new(),
             loopback_only: None,
@@ -176,6 +187,17 @@ impl PluginConfig {
             }),
         }?;
         Some(usize::try_from(mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX))
+    }
+
+    fn validate(&self, errors: &mut Vec<String>) {
+        for key in &self.trusted_public_keys {
+            let key = key.trim();
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                errors.push(format!(
+                    "plugins.trusted_public_keys entry '{key}' is not a 64-character hex Ed25519 key"
+                ));
+            }
+        }
     }
 
     fn warnings(&self, warnings: &mut Vec<String>) {
@@ -217,6 +239,9 @@ impl Default for PluginConfig {
             blocked_permissions: Vec::new(),
             inherit_env: false,
             loopback_only: false,
+            verify_signatures: false,
+            allow_unsigned: true,
+            trusted_public_keys: Vec::new(),
             overrides: HashMap::new(),
         }
     }
@@ -947,6 +972,7 @@ impl Config {
                 ));
             }
         }
+        self.plugins.validate(&mut errors);
         match errors.len() {
             0 => Ok(()),
             1 => Err(errors.remove(0)),

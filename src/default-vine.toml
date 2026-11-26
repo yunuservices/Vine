@@ -145,9 +145,16 @@ blocked_permissions = []
 inherit_env = false
 # Let plugin sockets reach only 127.0.0.1 and ::1
 loopback_only = false
+# Refuse plugins whose Ed25519 signature does not check out
+verify_signatures = false
+# With verify_signatures on, still load plugins that carry no signature
+allow_unsigned = true
+# Hex Ed25519 public keys plugins must be signed with; empty accepts any valid signature
+trusted_public_keys = []
 # Settings for one plugin, by the name it reports, e.g.
 # [plugins.overrides.my-plugin]
 # enabled = true
+# allow_unsigned = false
 # max_memory_mb = 64
 # blocked_permissions = ["fs.write.data"]
 # loopback_only = true

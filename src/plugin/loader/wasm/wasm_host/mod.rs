@@ -1,4 +1,5 @@
 pub mod concurrent_store;
+pub mod signature;
 pub mod state;
 pub mod wit;
 
@@ -16,6 +17,7 @@ use wasmtime::{Engine, Store, UpdateDeadline};
 use crate::config::PluginConfig;
 use crate::plugin::api::{PluginContext, PluginMetadata};
 use concurrent_store::{LegacyStore, LegacySyncReentry, StoreMode, TokioSpawner};
+use signature::{strip_signature_sections, verify_wasm_signature};
 use state::{PluginHostState, PluginLimiter, ProxyPluginContext};
 
 /// The folder a plugin gets as /data, named after the plugin with anything but letters, digits,
@@ -28,6 +30,8 @@ pub fn data_folder(data_root: &Path, name: &str) -> PathBuf {
 pub enum PluginInitError {
     #[error("Failed to read plugin file '{0}': {1}")]
     FileReadFailed(PathBuf, std::io::Error),
+    #[error("Plugin '{0}' failed the signature check: {1}")]
+    SignatureVerificationFailed(PathBuf, String),
     #[error("Failed to compile WebAssembly component: {0}")]
     ComponentCompilationFailed(wasmtime::Error),
     #[error("Failed to setup linker: {0}")]
@@ -387,8 +391,37 @@ impl PluginRuntime {
         path: &Path,
         proxy: Option<ProxyPluginContext>,
     ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
-        let wasm_bytes =
+        let raw_bytes =
             fs::read(path).map_err(|e| PluginInitError::FileReadFailed(path.to_path_buf(), e))?;
+        let signature = self
+            .settings
+            .verify_signatures
+            .then(|| verify_wasm_signature(&raw_bytes, &self.settings.trusted_public_keys));
+        if let Some(signature) = &signature {
+            if signature.is_signed && !signature.is_valid {
+                return Err(PluginInitError::SignatureVerificationFailed(
+                    path.to_path_buf(),
+                    signature
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "invalid signature".to_string()),
+                ));
+            }
+            if !signature.is_signed
+                && !self.settings.allow_unsigned
+                && !self
+                    .settings
+                    .overrides
+                    .values()
+                    .any(|o| o.allow_unsigned == Some(true))
+            {
+                return Err(PluginInitError::SignatureVerificationFailed(
+                    path.to_path_buf(),
+                    "it is unsigned and plugins.allow_unsigned is off".to_string(),
+                ));
+            }
+        }
+        let wasm_bytes = strip_signature_sections(&raw_bytes);
         // Each plugin gets its own gate: no host call runs another plugin, so they never need to
         // take turns, and a slow or stuck plugin cannot hold up the others
         let reentry = LegacySyncReentry::new();
@@ -467,6 +500,29 @@ impl PluginRuntime {
             dependencies: raw_meta.dependencies,
             permissions: Vec::new(),
         };
+
+        if signature.is_some_and(|signature| !signature.is_signed) {
+            if !self
+                .settings
+                .overrides
+                .get(&metadata.name)
+                .and_then(|o| o.allow_unsigned)
+                .unwrap_or(self.settings.allow_unsigned)
+            {
+                return Err(PluginInitError::SignatureVerificationFailed(
+                    path.to_path_buf(),
+                    format!(
+                        "'{}' is unsigned and its override does not allow that",
+                        metadata.name
+                    ),
+                ));
+            }
+            tracing::warn!(
+                "Plugin '{}' ({}) is unsigned",
+                metadata.name,
+                path.display()
+            );
+        }
 
         let data_folder = data_folder(&self.data_root, &metadata.name);
         let sandbox = crate::plugin::permissions::sandbox(

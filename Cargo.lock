@@ -3128,6 +3128,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-http",
