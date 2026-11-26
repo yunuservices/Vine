@@ -19,6 +19,7 @@ Starts the proxy with CONFIG (default: vine.toml), creating it if it does not ex
 
 Options:
   --init         Write the default files and exit without starting the proxy
+                 (also --init-settings, --initSettings)
   -h, --help     Print this help
   -V, --version  Print the version";
 
@@ -37,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Vine {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
-            "--init" => init_only = true,
+            "--init" | "--init-settings" | "--initSettings" => init_only = true,
             _ if arg.starts_with('-') || config_path.is_some() => {
                 eprintln!("vine: unexpected argument '{arg}'\n\n{USAGE}");
                 std::process::exit(2);
