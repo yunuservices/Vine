@@ -575,7 +575,7 @@ fn default_telemetry_interval() -> u64 {
 }
 
 fn default_telemetry_endpoint() -> String {
-    "https://market.pumpkinmc.org/api/v1/rest/telemetry/heartbeat".to_string()
+    "https://telemetry.pumpkinmc.org/v1/heartbeat".to_string()
 }
 
 /// Telemetry configuration options.
@@ -1034,7 +1034,7 @@ mod tests {
         assert!(default_config.enabled);
         assert_eq!(
             default_config.endpoint,
-            "https://market.pumpkinmc.org/api/v1/rest/telemetry/heartbeat"
+            "https://telemetry.pumpkinmc.org/v1/heartbeat"
         );
         assert_eq!(default_config.interval_secs, 300);
         assert!(!default_config.public);

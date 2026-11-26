@@ -190,11 +190,12 @@ network_id = 0
 # Bedrock NetherNet server that joining players are relayed to
 # backend_address = "127.0.0.1:19133"
 
-# Anonymous heartbeats with the Vine version, player counts, OS, CPU, RAM and plugin list;
-# set enabled = false to turn them off
+# Anonymous heartbeats with the Vine version, player counts, OS, CPU, RAM, plugin list, the
+# names of [servers] and whether they are up, and per session a hashed player ID, client brand,
+# language and view distance; set enabled = false to turn them off
 [telemetry]
 enabled = true
-endpoint = "https://market.pumpkinmc.org/api/v1/rest/telemetry/heartbeat"
+endpoint = "https://telemetry.pumpkinmc.org/v1/heartbeat"
 # Seconds between heartbeats (at least 60)
 interval_secs = 300
 # List this proxy in the public directory, under server_name

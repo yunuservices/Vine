@@ -280,8 +280,10 @@ impl ProxyServer {
         }
 
         let telemetry_handle = telemetry::start_telemetry(
-            startup.clone(),
+            self.config.clone(),
             self.online_players.clone(),
+            self.session_manager.clone(),
+            self.plugin_manager.clone(),
             shutdown_rx.resubscribe(),
         );
 

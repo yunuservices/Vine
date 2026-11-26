@@ -97,6 +97,7 @@ pub struct SessionManager {
     logging_in: Mutex<Vec<(String, Uuid)>>,
     // Woken whenever a login or session lets go of its account
     released: Notify,
+    completed: crate::telemetry::CompletedSessions,
 }
 
 impl Default for SessionManager {
@@ -111,7 +112,13 @@ impl SessionManager {
             sessions: RwLock::new(HashMap::new()),
             logging_in: Mutex::new(Vec::new()),
             released: Notify::new(),
+            completed: Default::default(),
         }
+    }
+
+    /// Sessions that ended since the last telemetry heartbeat
+    pub fn completed_sessions(&self) -> &crate::telemetry::CompletedSessions {
+        &self.completed
     }
 
     /// Holds the account for a login in progress, unless it is already online or logging in
@@ -297,8 +304,9 @@ impl Drop for SessionGuard {
     fn drop(&mut self) {
         if let Ok(mut lock) = self.manager.sessions.write()
             && lock.get(&self.key).is_some_and(|s| s.uuid == self.uuid)
+            && let Some(session) = lock.remove(&self.key)
         {
-            lock.remove(&self.key);
+            self.manager.completed.record(&session);
         }
         self.manager.released.notify_waiters();
     }
