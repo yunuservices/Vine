@@ -265,7 +265,7 @@ impl Authenticator {
             query
                 .append_pair("username", username)
                 .append_pair("serverId", server_hash);
-            if prevent_proxy_connections {
+            if prevent_proxy_connections && !client_ip.to_canonical().is_loopback() {
                 query.append_pair("ip", &client_ip.to_canonical().to_string());
             }
         }
