@@ -2,8 +2,9 @@ pub mod glist;
 pub mod send;
 pub mod server;
 
-use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::sync::{Arc, Weak};
+use std::time::Instant;
+use tokio::sync::{broadcast, mpsc};
 use tracing::info;
 
 use pumpkin_command::Requirement;
@@ -24,8 +25,87 @@ use pumpkin_util::text::TextComponent;
 
 use crate::config::Config;
 use crate::i18n::translate;
+use crate::plugin::PluginManager;
 use crate::protocol::text::parse_message;
 use crate::session::{PlayerAction, SessionManager};
+
+/// Reads the configuration file again and puts it to use, returning what it now is
+pub type ReloadHandler = Arc<dyn Fn() -> Result<Arc<Config>, String> + Send + Sync>;
+
+/// What the proxy lends its commands once it runs: its live configuration, a way to reload and
+/// to stop it, and its plugins
+pub struct CommandRuntime {
+    started: Instant,
+    config: RwLock<Option<Arc<Config>>>,
+    shutdown: RwLock<Option<broadcast::Sender<()>>>,
+    reload: RwLock<Option<ReloadHandler>>,
+    plugin_manager: RwLock<Option<Weak<PluginManager>>>,
+}
+
+impl Default for CommandRuntime {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            config: RwLock::new(None),
+            shutdown: RwLock::new(None),
+            reload: RwLock::new(None),
+            plugin_manager: RwLock::new(None),
+        }
+    }
+}
+
+fn set<T>(lock: &RwLock<Option<T>>, value: T) {
+    *lock
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+}
+
+fn get<T: Clone>(lock: &RwLock<Option<T>>) -> Option<T> {
+    lock.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+impl CommandRuntime {
+    pub fn uptime(&self) -> std::time::Duration {
+        self.started.elapsed()
+    }
+
+    pub fn set_config(&self, config: Arc<Config>) {
+        set(&self.config, config);
+    }
+
+    /// The configuration in use now, which `/vine reload` replaces
+    pub fn config(&self) -> Option<Arc<Config>> {
+        get(&self.config)
+    }
+
+    pub fn set_shutdown_sender(&self, tx: broadcast::Sender<()>) {
+        set(&self.shutdown, tx);
+    }
+
+    /// Starts stopping the proxy; false if nothing listens
+    pub fn trigger_shutdown(&self) -> bool {
+        get(&self.shutdown).is_some_and(|tx| tx.send(()).is_ok())
+    }
+
+    pub fn set_reload_handler(&self, handler: ReloadHandler) {
+        set(&self.reload, handler);
+    }
+
+    pub fn reload_config(&self) -> Result<Arc<Config>, String> {
+        let handler = get(&self.reload).ok_or_else(|| "nothing to reload".to_string())?;
+        handler()
+    }
+
+    pub fn set_plugin_manager(&self, manager: &Arc<PluginManager>) {
+        set(&self.plugin_manager, Arc::downgrade(manager));
+    }
+
+    pub fn plugin_manager(&self) -> Option<Arc<PluginManager>> {
+        get(&self.plugin_manager).and_then(|manager| manager.upgrade())
+    }
+}
 
 pub static PROXY_COMMAND_ERROR: LiteralCommandErrorType =
     LiteralCommandErrorType::new("Proxy command execution failed");
@@ -214,6 +294,7 @@ type CommandBuilder = pumpkin_command::argument_builder::CommandArgumentBuilder<
 /// Central registry and dispatcher for commands using `pumpkin-command`
 pub struct CommandDispatcher {
     inner: RwLock<RawCommandDispatcher<ProxyCommandSource>>,
+    runtime: Arc<CommandRuntime>,
     // Changes never wait for the write lock: a plugin call holding the read lock may need the
     // very worker thread a blocked writer would sit on. They queue and apply on the next access.
     pending: Mutex<Vec<PendingChange>>,
@@ -239,6 +320,7 @@ impl Default for CommandDispatcher {
 impl CommandDispatcher {
     /// Creates a new CommandDispatcher with default built-in commands
     pub fn new() -> Self {
+        let runtime = Arc::new(CommandRuntime::default());
         let mut dispatcher = RawCommandDispatcher::new();
         server::register(&mut dispatcher);
         send::register(&mut dispatcher);
@@ -260,8 +342,13 @@ impl CommandDispatcher {
         );
         Self {
             inner: RwLock::new(dispatcher),
+            runtime,
             pending: Mutex::new(Vec::new()),
         }
+    }
+
+    pub fn runtime(&self) -> &Arc<CommandRuntime> {
+        &self.runtime
     }
 
     /// Registers a new command builder into the dispatcher

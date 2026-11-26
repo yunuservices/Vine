@@ -332,7 +332,11 @@ impl Session {
                 username: self.username.clone(),
                 action_tx: self.action_tx.clone(),
             },
-            config: self.proxy_config.clone(),
+            config: self
+                .command_dispatcher
+                .runtime()
+                .config()
+                .unwrap_or_else(|| self.proxy_config.clone()),
             session_manager: self.session_manager.clone(),
         }
     }

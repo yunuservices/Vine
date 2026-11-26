@@ -37,13 +37,13 @@ impl TokenBucket {
 }
 
 pub struct ConnectionRateLimiter {
-    enabled: bool,
-    rate_per_sec: f64,
-    burst: f64,
     buckets: Mutex<Buckets>,
 }
 
 struct Buckets {
+    enabled: bool,
+    rate_per_sec: f64,
+    burst: f64,
     map: HashMap<IpAddr, TokenBucket>,
     last_prune: Instant,
 }
@@ -51,43 +51,54 @@ struct Buckets {
 impl ConnectionRateLimiter {
     pub fn new(enabled: bool, rate_per_sec: u32, burst: u32) -> Self {
         Self {
-            enabled,
-            rate_per_sec: rate_per_sec as f64,
-            burst: burst as f64,
             buckets: Mutex::new(Buckets {
+                enabled,
+                rate_per_sec: rate_per_sec as f64,
+                burst: burst as f64,
                 map: HashMap::new(),
                 last_prune: Instant::now(),
             }),
         }
     }
 
+    /// Takes new limits; addresses keep the tokens they have left
+    pub fn reload(&self, enabled: bool, rate_per_sec: u32, burst: u32) {
+        if let Ok(mut buckets) = self.buckets.lock() {
+            buckets.enabled = enabled;
+            buckets.rate_per_sec = rate_per_sec as f64;
+            buckets.burst = burst as f64;
+        }
+    }
+
     /// Returns true if connection is allowed, false if rate limited
     pub fn check_connection(&self, ip: &IpAddr) -> bool {
-        if !self.enabled {
-            return true;
-        }
-
         let Ok(mut buckets) = self.buckets.lock() else {
             return true;
         };
         let buckets = &mut *buckets;
+        if !buckets.enabled {
+            return true;
+        }
 
         let now = Instant::now();
         if now.duration_since(buckets.last_prune) >= PRUNE_INTERVAL {
             buckets.last_prune = now;
-            let idle = self.refill_time();
+            let idle = buckets.refill_time();
             buckets
                 .map
                 .retain(|_, b| now.duration_since(b.last_update) < idle);
         }
 
+        let (rate_per_sec, burst) = (buckets.rate_per_sec, buckets.burst);
         buckets
             .map
             .entry(bucket_key(ip))
-            .or_insert_with(|| TokenBucket::new(self.burst))
-            .try_consume(self.rate_per_sec, self.burst)
+            .or_insert_with(|| TokenBucket::new(burst))
+            .try_consume(rate_per_sec, burst)
     }
+}
 
+impl Buckets {
     fn refill_time(&self) -> Duration {
         let max = Duration::from_secs(60);
         if self.rate_per_sec > 0.0 {

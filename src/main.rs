@@ -133,7 +133,7 @@ async fn run(config_path: PathBuf, init_only: bool, started: Instant) -> i32 {
         return 0;
     }
 
-    let server = match ProxyServer::new(config) {
+    let server = match ProxyServer::new(config, config_path) {
         Ok(server) => server,
         Err(e) => {
             error!("Failed to start the proxy: {}", e);
