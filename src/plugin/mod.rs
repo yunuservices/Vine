@@ -8,7 +8,7 @@ pub use loader::wasm::WasmPlugin;
 use loader::wasm::WasmPluginLoader;
 use loader::wasm::wasm_host::state::ProxyPluginContext;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,6 +51,101 @@ type WitEvent = loader::wasm::wasm_host::wit::vine::plugin::event::Event;
 pub const MAX_EVENT_HANDLERS: usize = 256;
 /// Command names and aliases a plugin may register
 pub const MAX_COMMAND_NAMES: usize = 64;
+
+#[derive(Debug, Default)]
+pub struct PluginReload {
+    pub loaded: Vec<PluginMetadata>,
+    pub failed: Vec<String>,
+}
+
+impl PluginReload {
+    fn fail(&mut self, message: String) {
+        error!("{}", message);
+        self.failed.push(message);
+    }
+}
+
+/// Names differing only in case or symbols would share translations or a data folder
+fn plugins_clash(a: &PluginMetadata, b: &PluginMetadata) -> bool {
+    crate::i18n::namespace(&a.name) == crate::i18n::namespace(&b.name)
+        || sanitize_plugin_dir_name(&a.name)
+            .eq_ignore_ascii_case(&sanitize_plugin_dir_name(&b.name))
+}
+
+type SortedPlugins<T> = (Vec<(T, PluginMetadata)>, Vec<(T, PluginMetadata, String)>);
+
+/// Orders plugins so each comes after the plugins it depends on. Plugins depending on a missing
+/// plugin, or on each other in a cycle, are returned apart with the reason.
+fn sort_plugins_by_dependencies<T>(candidates: Vec<(T, PluginMetadata)>) -> SortedPlugins<T> {
+    let mut pending: BTreeMap<String, (T, PluginMetadata)> = candidates
+        .into_iter()
+        .map(|(item, metadata)| (metadata.name.clone(), (item, metadata)))
+        .collect();
+    let mut skipped = Vec::new();
+
+    loop {
+        let missing: Vec<(String, String)> = pending
+            .iter()
+            .filter_map(|(name, (_, metadata))| {
+                metadata
+                    .dependencies
+                    .iter()
+                    .find(|dep| *dep == name || !pending.contains_key(*dep))
+                    .map(|dep| (name.clone(), dep.clone()))
+            })
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        for (name, dep) in missing {
+            if let Some((item, metadata)) = pending.remove(&name) {
+                skipped.push((
+                    item,
+                    metadata,
+                    format!("it depends on '{dep}', which is not loaded"),
+                ));
+            }
+        }
+    }
+
+    let mut in_degree: BTreeMap<String, usize> = BTreeMap::new();
+    let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, (_, metadata)) in &pending {
+        let deps: BTreeSet<&String> = metadata.dependencies.iter().collect();
+        in_degree.insert(name.clone(), deps.len());
+        for dep in deps {
+            dependents
+                .entry(dep.clone())
+                .or_default()
+                .push(name.clone());
+        }
+    }
+
+    let mut ready: VecDeque<String> = in_degree
+        .iter()
+        .filter(|(_, degree)| **degree == 0)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let mut ordered = Vec::with_capacity(pending.len());
+    while let Some(name) = ready.pop_front() {
+        if let Some(entry) = pending.remove(&name) {
+            ordered.push(entry);
+        }
+        for child in dependents.get(&name).into_iter().flatten() {
+            if let Some(degree) = in_degree.get_mut(child) {
+                *degree -= 1;
+                if *degree == 0 {
+                    ready.push_back(child.clone());
+                }
+            }
+        }
+    }
+
+    for (item, metadata) in pending.into_values() {
+        skipped.push((item, metadata, "its dependencies form a cycle".to_string()));
+    }
+    (ordered, skipped)
+}
 
 /// Turns a plugin name into a single folder name under plugins/data
 pub fn sanitize_plugin_dir_name(name: &str) -> String {
@@ -273,58 +368,127 @@ impl PluginManager {
 
     pub async fn load_plugins(&self) -> Result<usize, Box<dyn std::error::Error>> {
         let _lifecycle = self.lifecycle.lock().await;
+        Ok(self.load_all().await.loaded.len())
+    }
+
+    /// Unloads every plugin, then loads all plugin files again, so new files are picked up and
+    /// removed ones stay unloaded
+    pub async fn reload_plugins(&self) -> PluginReload {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.unload_all().await;
+        self.load_all().await
+    }
+
+    /// Loads every plugin file, each after the plugins it depends on
+    async fn load_all(&self) -> PluginReload {
+        let mut result = PluginReload::default();
         if !self.plugins_dir.exists() {
             let _ = fs::create_dir_all(&self.plugins_dir);
             info!("Created plugins directory '{}'", self.plugins_dir.display());
-            return Ok(0);
+            return result;
         }
 
-        let mut count = 0;
         let start_time = std::time::Instant::now();
-        let read_dir = match fs::read_dir(&self.plugins_dir) {
-            Ok(d) => d,
+        let mut paths: Vec<PathBuf> = match fs::read_dir(&self.plugins_dir) {
+            Ok(dir) => dir
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && self.loader.can_load(path))
+                .collect(),
             Err(e) => {
                 warn!("Failed to read plugins directory: {}", e);
-                return Ok(0);
+                return result;
             }
         };
+        paths.sort();
 
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            if path.is_file() && self.loader.can_load(&path) {
-                info!("Loading plugin from '{}'...", path.display());
-                match self.load_plugin(&path).await {
-                    Ok(Some(_)) => count += 1,
-                    Ok(None) => {}
-                    Err(e) => error!("{}", e),
-                }
+        let mut candidates: Vec<((Arc<WasmPlugin>, PathBuf), PluginMetadata)> = Vec::new();
+        for path in paths {
+            info!("Loading plugin from '{}'...", path.display());
+            let (plugin, metadata) =
+                match self.loader.load(&path, self.proxy_ctx.get().cloned()).await {
+                    Ok(loaded) => loaded,
+                    Err(e) => {
+                        result.fail(format!("Failed to load plugin '{}': {}", path.display(), e));
+                        continue;
+                    }
+                };
+            let clash = match self.check_new_plugin(&metadata, &path, None).await {
+                Err(e) => Some(e),
+                Ok(()) => candidates
+                    .iter()
+                    .find(|(_, other)| plugins_clash(&metadata, other))
+                    .map(|((_, other_path), other)| {
+                        format!(
+                            "Plugin '{}' from '{}' clashes with '{}' from '{}'",
+                            metadata.name,
+                            path.display(),
+                            other.name,
+                            other_path.display()
+                        )
+                    }),
+            };
+            if let Some(e) = clash {
+                plugin.shutdown().await;
+                result.fail(e);
+                continue;
+            }
+            if !self.is_enabled(&metadata.name) {
+                plugin.shutdown().await;
+                info!(
+                    "Skipping plugin '{}', which plugins.overrides turns off",
+                    metadata.name
+                );
+                continue;
+            }
+            candidates.push(((plugin, path), metadata));
+        }
+
+        let (ordered, skipped) = sort_plugins_by_dependencies(candidates);
+        for ((plugin, path), metadata, reason) in skipped {
+            plugin.shutdown().await;
+            result.fail(format!(
+                "Skipping plugin '{}' from '{}': {}",
+                metadata.name,
+                path.display(),
+                reason
+            ));
+        }
+        for ((plugin, path), metadata) in ordered {
+            if let Some(dep) = self.missing_dependency(&metadata).await {
+                plugin.shutdown().await;
+                result.fail(format!(
+                    "Skipping plugin '{}' because '{}', which it depends on, did not load",
+                    metadata.name, dep
+                ));
+                continue;
+            }
+            match self.enable_plugin(plugin, path).await {
+                Ok(()) => result.loaded.push(metadata),
+                Err(e) => result.fail(e),
             }
         }
 
-        info!("Loaded {} plugin(s) in {:?}", count, start_time.elapsed());
-        Ok(count)
+        info!(
+            "Loaded {} plugin(s) in {:?}",
+            result.loaded.len(),
+            start_time.elapsed()
+        );
+        result
     }
 
-    async fn load_plugin(&self, path: &Path) -> Result<Option<PluginMetadata>, String> {
-        let (plugin, metadata) = self
-            .loader
-            .load(path, self.proxy_ctx.get().cloned())
-            .await
-            .map_err(|e| format!("Failed to load plugin '{}': {}", path.display(), e))?;
-        if let Err(e) = self.check_new_plugin(&metadata, path, None).await {
-            plugin.shutdown().await;
-            return Err(e);
-        }
-        if !self.is_enabled(&metadata.name) {
-            plugin.shutdown().await;
-            info!(
-                "Skipping plugin '{}', which plugins.overrides turns off",
-                metadata.name
-            );
-            return Ok(None);
-        }
-        self.enable_plugin(plugin, path.to_path_buf()).await?;
-        Ok(Some(metadata))
+    async fn missing_dependency(&self, metadata: &PluginMetadata) -> Option<String> {
+        let loaded = self.loaded_plugins.read().await;
+        metadata
+            .dependencies
+            .iter()
+            .find(|dep| {
+                **dep == metadata.name
+                    || !loaded
+                        .iter()
+                        .any(|loaded| loaded.plugin.metadata.name == **dep)
+            })
+            .cloned()
     }
 
     fn is_enabled(&self, name: &str) -> bool {
@@ -342,27 +506,19 @@ impl PluginManager {
         path: &Path,
         replacing: Option<&str>,
     ) -> Result<(), String> {
-        if self.name_taken(&metadata.name, replacing).await {
-            return Err(format!(
-                "Plugin '{}' from '{}' is already loaded",
-                metadata.name,
-                path.display()
-            ));
-        }
-        let folder = sanitize_plugin_dir_name(&metadata.name);
-        if let Some(other) = self.loaded_plugins.read().await.iter().find(|loaded| {
+        let plugins = self.loaded_plugins.read().await;
+        let Some(other) = plugins.iter().find(|loaded| {
             Some(loaded.plugin.metadata.name.as_str()) != replacing
-                && sanitize_plugin_dir_name(&loaded.plugin.metadata.name)
-                    .eq_ignore_ascii_case(&folder)
-        }) {
-            return Err(format!(
-                "Plugin '{}' from '{}' would share its data folder with '{}', which is already loaded",
-                metadata.name,
-                path.display(),
-                other.plugin.metadata.name
-            ));
-        }
-        Ok(())
+                && plugins_clash(metadata, &loaded.plugin.metadata)
+        }) else {
+            return Ok(());
+        };
+        Err(format!(
+            "Plugin '{}' from '{}' clashes with '{}', which is already loaded",
+            metadata.name,
+            path.display(),
+            other.plugin.metadata.name
+        ))
     }
 
     async fn enable_plugin(&self, plugin: Arc<WasmPlugin>, path: PathBuf) -> Result<(), String> {
@@ -388,16 +544,6 @@ impl PluginManager {
             .await
             .push(LoadedPlugin { plugin, path });
         Ok(())
-    }
-
-    /// Returns true if a loaded plugin other than `except` uses this name. Names differing only
-    /// in case or symbols count as the same, since they would share translations.
-    async fn name_taken(&self, name: &str, except: Option<&str>) -> bool {
-        let namespace = crate::i18n::namespace(name);
-        self.loaded_plugins.read().await.iter().any(|loaded| {
-            Some(loaded.plugin.metadata.name.as_str()) != except
-                && crate::i18n::namespace(&loaded.plugin.metadata.name) == namespace
-        })
     }
 
     pub async fn plugin_names(&self) -> Vec<String> {
@@ -486,6 +632,13 @@ impl PluginManager {
             plugin.shutdown().await;
             return Err(format!("Failed to reload plugin '{name}': {e}"));
         }
+        if let Some(dep) = self.missing_dependency(&metadata).await {
+            plugin.shutdown().await;
+            return Err(format!(
+                "Plugin '{}' depends on '{}', which is not loaded",
+                metadata.name, dep
+            ));
+        }
         if !self.is_enabled(&metadata.name) {
             plugin.shutdown().await;
             return Err(format!(
@@ -500,7 +653,12 @@ impl PluginManager {
 
     pub async fn unload_plugins(&self) {
         let _lifecycle = self.lifecycle.lock().await;
-        for name in self.plugin_names().await {
+        self.unload_all().await;
+    }
+
+    /// Unloads plugins in the reverse of their load order, so dependents stop first
+    async fn unload_all(&self) {
+        for name in self.plugin_names().await.into_iter().rev() {
             self.unload_plugin(&name).await;
         }
         self.event_handlers.write().await.clear();

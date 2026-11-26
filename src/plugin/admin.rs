@@ -96,22 +96,31 @@ impl CommandExecutor<ProxyCommandSource> for ReloadPlugins {
             let Some(manager) = manager.upgrade() else {
                 return;
             };
-            let names = match name {
-                Some(name) => vec![name],
-                None => manager.plugin_names().await,
+            let reload = match name {
+                Some(name) => match manager.reload_plugin(&name).await {
+                    Ok(metadata) => super::PluginReload {
+                        loaded: vec![metadata],
+                        failed: Vec::new(),
+                    },
+                    Err(e) => super::PluginReload {
+                        loaded: Vec::new(),
+                        failed: vec![e],
+                    },
+                },
+                None => manager.reload_plugins().await,
             };
-            if names.is_empty() {
+            if reload.loaded.is_empty() && reload.failed.is_empty() {
                 source.reply("vine.command.plugins.none", &[]);
                 return;
             }
-            for name in names {
-                match manager.reload_plugin(&name).await {
-                    Ok(metadata) => source.reply(
-                        "vine.command.plugins.reloaded",
-                        &[&metadata.name, &metadata.version],
-                    ),
-                    Err(e) => source.reply("vine.command.plugins.reload_failed", &[&e]),
-                }
+            for metadata in &reload.loaded {
+                source.reply(
+                    "vine.command.plugins.reloaded",
+                    &[&metadata.name, &metadata.version],
+                );
+            }
+            for e in &reload.failed {
+                source.reply("vine.command.plugins.reload_failed", &[e]);
             }
         });
         Ok(1)
