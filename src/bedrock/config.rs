@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,27 @@ impl Default for BedrockConfig {
             network_id: 0,
             external_ip: None,
             backend_address: None,
+        }
+    }
+}
+
+impl BedrockConfig {
+    pub(crate) fn validate(&self, errors: &mut Vec<String>) {
+        if !self.enabled {
+            return;
+        }
+        if self.bind_address.parse::<SocketAddr>().is_err() {
+            errors.push(format!(
+                "bedrock.bind_address '{}' is not an IP address with a port",
+                self.bind_address
+            ));
+        }
+        if let Some(backend) = &self.backend_address
+            && crate::command::send::parse_address(backend).is_none()
+        {
+            errors.push(format!(
+                "bedrock.backend_address '{backend}' is not a host with a port"
+            ));
         }
     }
 }

@@ -973,6 +973,7 @@ impl Config {
             }
         }
         self.plugins.validate(&mut errors);
+        self.bedrock.validate(&mut errors);
         match errors.len() {
             0 => Ok(()),
             1 => Err(errors.remove(0)),
