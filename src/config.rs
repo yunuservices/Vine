@@ -281,7 +281,7 @@ pub struct ServerConfig {
     #[serde(default)]
     pub accept_transfers: bool,
     /// A second login of an online account disconnects the first one instead of being refused
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub kick_existing_players: bool,
     /// Answer backend plugins asking the proxy things on the BungeeCord channel
     #[serde(default = "default_true")]
@@ -319,7 +319,7 @@ impl Default for ServerConfig {
             force_key_authentication: true,
             default_locale: default_locale(),
             accept_transfers: false,
-            kick_existing_players: false,
+            kick_existing_players: true,
             bungee_plugin_message_channel: true,
             brand: default_brand(),
             min_version: String::new(),
@@ -993,13 +993,6 @@ impl Config {
                     ));
                 }
             }
-        }
-        if self.server.kick_existing_players && !self.server.online_mode {
-            warnings.push(
-                "server.kick_existing_players only works in online mode, where accounts are \
-                 verified"
-                    .to_string(),
-            );
         }
         let security = &self.security;
         let max_packet_size = match security.max_packet_size {

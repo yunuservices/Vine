@@ -23,8 +23,10 @@ force_key_authentication = true
 default_locale = "en_us"
 # Let in 1.20.5+ players another server sent here with a transfer
 accept_transfers = false
-# A second login of an account disconnects the first one instead of being refused (online mode only)
-kick_existing_players = false
+# true: a second login of an account disconnects the first session and joins
+# false: the second login is refused while the first one is still online
+# Offline mode always refuses, since names are not verified there
+kick_existing_players = true
 # Answer backend plugins that use the BungeeCord channel (server selectors, player counts, ...)
 bungee_plugin_message_channel = true
 # Server brand on the client's debug screen (F3): {backend} is the backend's own brand, {server}
