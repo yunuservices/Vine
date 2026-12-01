@@ -7,6 +7,7 @@ use std::{
 
 const PRUNE_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_TRACKED: usize = 262_144;
+const TABLE_FULL_WARN_INTERVAL: Duration = Duration::from_secs(60);
 
 struct TokenBucket {
     tokens: f64,
@@ -37,6 +38,17 @@ impl TokenBucket {
     }
 }
 
+/// What the connection rate limiter decided for one address
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Admission {
+    Allowed,
+    Limited,
+    /// Refused because the address table is full; `warn` is set at most once a minute
+    TableFull {
+        warn: bool,
+    },
+}
+
 pub struct ConnectionRateLimiter {
     buckets: Mutex<Buckets>,
 }
@@ -48,6 +60,7 @@ struct Buckets {
     map: HashMap<IpAddr, TokenBucket>,
     last_prune: Instant,
     max_tracked: usize,
+    last_full_warning: Option<Instant>,
 }
 
 impl ConnectionRateLimiter {
@@ -60,6 +73,7 @@ impl ConnectionRateLimiter {
                 map: HashMap::new(),
                 last_prune: Instant::now(),
                 max_tracked: MAX_TRACKED,
+                last_full_warning: None,
             }),
         }
     }
@@ -75,12 +89,17 @@ impl ConnectionRateLimiter {
 
     /// Returns true if connection is allowed, false if rate limited
     pub fn check_connection(&self, ip: &IpAddr) -> bool {
+        self.admit(ip) == Admission::Allowed
+    }
+
+    /// Like `check_connection`, but says why a connection was refused
+    pub fn admit(&self, ip: &IpAddr) -> Admission {
         let Ok(mut buckets) = self.buckets.lock() else {
-            return true;
+            return Admission::Allowed;
         };
         let buckets = &mut *buckets;
         if !buckets.enabled {
-            return true;
+            return Admission::Allowed;
         }
 
         let now = Instant::now();
@@ -94,14 +113,25 @@ impl ConnectionRateLimiter {
 
         let key = bucket_key(ip);
         if buckets.map.len() >= buckets.max_tracked && !buckets.map.contains_key(&key) {
-            return false;
+            let warn = buckets
+                .last_full_warning
+                .is_none_or(|last| now.duration_since(last) >= TABLE_FULL_WARN_INTERVAL);
+            if warn {
+                buckets.last_full_warning = Some(now);
+            }
+            return Admission::TableFull { warn };
         }
         let (rate_per_sec, burst) = (buckets.rate_per_sec, buckets.burst);
-        buckets
+        if buckets
             .map
             .entry(key)
             .or_insert_with(|| TokenBucket::new(burst))
             .try_consume(rate_per_sec, burst)
+        {
+            Admission::Allowed
+        } else {
+            Admission::Limited
+        }
     }
 }
 
@@ -265,7 +295,8 @@ mod tests {
 
         assert!(limiter.check_connection(&a));
         assert!(limiter.check_connection(&b));
-        assert!(!limiter.check_connection(&c));
+        assert_eq!(limiter.admit(&c), Admission::TableFull { warn: true });
+        assert_eq!(limiter.admit(&c), Admission::TableFull { warn: false });
         assert!(limiter.check_connection(&a));
     }
 

@@ -15,7 +15,7 @@ use crate::command::{CommandDispatcher, CommandSender, ProxyCommandSource};
 use crate::config::{Config, ForwardingMode};
 use crate::i18n::translate;
 use crate::network;
-use crate::security::ConnectionRateLimiter;
+use crate::security::{Admission, ConnectionRateLimiter};
 use crate::session::{PlayerAction, SessionManager, send_reliably};
 use crate::status::{StatusHandler, StatusIconManager};
 use crate::telemetry;
@@ -428,9 +428,21 @@ impl ProxyServer {
                                     }
                                 }
 
-                                if !rate_limiter.check_connection(&effective_addr.ip()) {
-                                    warn!("[{}] Dropped connection: Rate limit exceeded", effective_addr);
-                                    return;
+                                match rate_limiter.admit(&effective_addr.ip()) {
+                                    Admission::Allowed => {}
+                                    Admission::Limited => {
+                                        warn!("[{}] Dropped connection: Rate limit exceeded", effective_addr);
+                                        return;
+                                    }
+                                    Admission::TableFull { warn } => {
+                                        if warn {
+                                            warn!(
+                                                "[{}] Dropped connection: rate limit table is full, refusing new addresses",
+                                                effective_addr
+                                            );
+                                        }
+                                        return;
+                                    }
                                 }
 
                                 let handler = ClientHandler::new(
