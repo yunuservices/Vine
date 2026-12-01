@@ -4,11 +4,12 @@ pub mod signature;
 pub mod state;
 pub mod wit;
 
+use std::collections::HashSet;
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{Notify, oneshot};
@@ -25,6 +26,69 @@ use state::{PluginHostState, PluginLimiter, ProxyPluginContext};
 /// '-' and '_' replaced
 pub fn data_folder(data_root: &Path, name: &str) -> PathBuf {
     data_root.join(crate::plugin::sanitize_plugin_dir_name(name))
+}
+
+/// Moves a plugin's data from the old `data/<file name>` folder next to the plugin file to its
+/// new folder, unless the new one already exists
+fn migrate_data_folder(path: &Path, new_folder: &Path, name: &str) {
+    static WARNED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let old_folder = path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("data")
+        .join(crate::i18n::namespace(&stem));
+    if old_folder == new_folder || !old_folder.is_dir() || same_dir(&old_folder, new_folder) {
+        return;
+    }
+    if fs::symlink_metadata(new_folder).is_ok() {
+        if WARNED
+            .lock()
+            .is_ok_and(|mut warned| warned.insert(old_folder.clone()))
+        {
+            tracing::warn!(
+                "Plugin '{}' uses '{}'; its old data folder '{}' is left as it is",
+                name,
+                new_folder.display(),
+                old_folder.display()
+            );
+        }
+        return;
+    }
+    let moved = new_folder
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::rename(&old_folder, new_folder));
+    match moved {
+        Ok(()) => tracing::info!(
+            "Moved the data of plugin '{}' from '{}' to '{}'",
+            name,
+            old_folder.display(),
+            new_folder.display()
+        ),
+        Err(e) => tracing::warn!(
+            "Could not move the data of plugin '{}' from '{}' to '{}': {}",
+            name,
+            old_folder.display(),
+            new_folder.display(),
+            e
+        ),
+    }
+}
+
+#[cfg(unix)]
+fn same_dir(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_dir(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 #[derive(Error, Debug)]
@@ -548,6 +612,7 @@ impl PluginRuntime {
         }
 
         let data_folder = data_folder(&self.data_root, &metadata.name);
+        migrate_data_folder(path, &data_folder, &metadata.name);
         let sandbox = crate::plugin::permissions::sandbox(
             &self.settings,
             &metadata.name,
