@@ -12,9 +12,9 @@ pumpkin-command = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "82705d
 pumpkin-plugin-runtime = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "82705d5362681d091bbec928013989d51e7895ec" }
 wasmtime = { version = "50.0.3", default-features = false, features = ["runtime", "component-model", "component-model-async", "async", "cache", "cranelift", "gc", "gc-drc", "threads", "std"] }
 wasmtime-wasi = { version = "50.0.3", default-features = false, features = ["p2", "p3"] }
-wasmtime-wasi-http = { version = "50.0.3", default-features = false, features = ["p2", "default-send-request"] }
-hyper = { version = "1.11", default-features = false }
-wasmparser = { version = "0.262", default-features = false, features = ["component-model", "std"] }
+wasmtime-wasi-http = { version = "50.0.3", default-features = false, features = ["p2", "p3", "default-send-request"] }
+hyper = { version = "1.12", default-features = false }
+wasmparser = { version = "0.263", default-features = false, features = ["component-model", "std"] }
 
 tokio = { version = "1.53", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -58,9 +58,9 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
-wasm-encoder = { version = "0.262", default-features = false, features = ["component-model", "std"] }
-wit-component = "0.262"
-wit-parser = "0.262"
+wasm-encoder = { version = "0.263", default-features = false, features = ["component-model", "std"] }
+wit-component = "0.263"
+wit-parser = "0.263"
 
 [profile.release]
 lto = true

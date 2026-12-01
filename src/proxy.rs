@@ -366,6 +366,7 @@ impl ProxyServer {
             started.elapsed().as_secs_f64()
         );
 
+        let mut client_tasks = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
                 accept_res = listener.accept() => {
@@ -383,7 +384,7 @@ impl ProxyServer {
                             let plugin_manager = self.plugin_manager.clone();
                             let mut connection_shutdown = shutdown_tx.subscribe();
 
-                            tokio::spawn(async move {
+                            client_tasks.spawn(async move {
                                 if let Err(e) = network::configure_client_socket(&stream, &config.network) {
                                     debug!("[{}] Failed to configure client socket: {}", peer_addr, e);
                                 }
@@ -456,9 +457,17 @@ impl ProxyServer {
                         }
                     }
                 }
+                Some(res) = client_tasks.join_next(), if !client_tasks.is_empty() => {
+                    if let Err(e) = res
+                        && e.is_panic()
+                    {
+                        error!("Client connection task panicked: {}", e);
+                    }
+                }
                 _ = shutdown_rx.recv() => break,
             }
         }
+        client_tasks.detach_all();
 
         self.disconnect_players(startup.server.shutdown_timeout_secs)
             .await;

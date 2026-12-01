@@ -6,6 +6,7 @@ use std::{
 };
 
 const PRUNE_INTERVAL: Duration = Duration::from_secs(1);
+const MAX_TRACKED: usize = 262_144;
 
 struct TokenBucket {
     tokens: f64,
@@ -46,6 +47,7 @@ struct Buckets {
     burst: f64,
     map: HashMap<IpAddr, TokenBucket>,
     last_prune: Instant,
+    max_tracked: usize,
 }
 
 impl ConnectionRateLimiter {
@@ -57,6 +59,7 @@ impl ConnectionRateLimiter {
                 burst: burst as f64,
                 map: HashMap::new(),
                 last_prune: Instant::now(),
+                max_tracked: MAX_TRACKED,
             }),
         }
     }
@@ -89,10 +92,14 @@ impl ConnectionRateLimiter {
                 .retain(|_, b| now.duration_since(b.last_update) < idle);
         }
 
+        let key = bucket_key(ip);
+        if buckets.map.len() >= buckets.max_tracked && !buckets.map.contains_key(&key) {
+            return false;
+        }
         let (rate_per_sec, burst) = (buckets.rate_per_sec, buckets.burst);
         buckets
             .map
-            .entry(bucket_key(ip))
+            .entry(key)
             .or_insert_with(|| TokenBucket::new(burst))
             .try_consume(rate_per_sec, burst)
     }
@@ -246,6 +253,20 @@ mod tests {
         assert!(limiter.check_connection(&b));
         assert!(!limiter.check_connection(&a));
         assert!(limiter.check_connection(&other));
+    }
+
+    #[test]
+    fn test_untracked_addresses_are_refused_when_full() {
+        let limiter = ConnectionRateLimiter::new(true, 1000, 1000);
+        limiter.buckets.lock().unwrap().max_tracked = 2;
+        let a: IpAddr = "10.0.0.1".parse().unwrap();
+        let b: IpAddr = "10.0.0.2".parse().unwrap();
+        let c: IpAddr = "10.0.0.3".parse().unwrap();
+
+        assert!(limiter.check_connection(&a));
+        assert!(limiter.check_connection(&b));
+        assert!(!limiter.check_connection(&c));
+        assert!(limiter.check_connection(&a));
     }
 
     #[test]

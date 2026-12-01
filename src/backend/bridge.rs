@@ -132,7 +132,7 @@ impl BackendBridge {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let Some((mut tunnel, writer)) =
+        let Some((mut tunnel, writer, online)) =
             Box::pin(self.prepare(client_reader, client_writer, action_tx, action_rx)).await?
         else {
             return Ok(());
@@ -160,7 +160,7 @@ impl BackendBridge {
         }
         bridge.fire_disconnect(Some(last_server)).await;
 
-        bridge.online_players.fetch_sub(1, Ordering::Relaxed);
+        drop(online);
         info!(
             "Player '{}' disconnected from proxy. Online players: {}",
             bridge.player.username,
@@ -177,7 +177,7 @@ impl BackendBridge {
         mut client_writer: PacketWriter<W>,
         action_tx: mpsc::Sender<PlayerAction>,
         action_rx: mpsc::Receiver<PlayerAction>,
-    ) -> Result<Option<(Tunnel, Task)>, BridgeError>
+    ) -> Result<Option<(Tunnel, Task, Online)>, BridgeError>
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -286,7 +286,7 @@ impl BackendBridge {
         // Forward login success packet to the client
         client_writer.send(success_bytes).await?;
 
-        self.online_players.fetch_add(1, Ordering::Relaxed);
+        let online = Online::join(&self.online_players);
         info!(
             "Player '{}' is now connected to backend '{}'! Online players: {}",
             self.player.username,
@@ -390,7 +390,7 @@ impl BackendBridge {
             _client_reader: client_reader,
         };
 
-        Ok(Some((tunnel, writer)))
+        Ok(Some((tunnel, writer, online)))
     }
 
     /// Every player that got past PlayerLogin gets a PlayerDisconnect, even if no backend took them
@@ -405,6 +405,21 @@ impl BackendBridge {
 
     pub(super) fn locale(&self) -> Option<String> {
         self.session_manager.locale(&self.player.username)
+    }
+}
+
+struct Online(Arc<AtomicUsize>);
+
+impl Online {
+    fn join(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter.clone())
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
