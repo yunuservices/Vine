@@ -1,22 +1,28 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
     Router,
     body::Bytes,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State, connect_info::Connected},
     http::{
         HeaderMap, HeaderValue, StatusCode, Uri,
         header::{CONTENT_TYPE, HOST},
     },
     response::{IntoResponse, Response},
     routing::{get, post},
+    serve::{IncomingStream, Listener},
 };
-use tokio::net::{TcpListener, UdpSocket, lookup_host};
-use tokio::sync::broadcast;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpListener, TcpStream, UdpSocket, lookup_host};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
+use tokio::time::Sleep;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::bedrock::config::{BedrockConfig, NETHERNET_DISCOVERY_PORT};
@@ -32,6 +38,112 @@ const HTTP_BACKEND_TIMEOUT: Duration = Duration::from_secs(10);
 const PONGS_PER_SEC_PER_IP: u32 = 2;
 const PONG_BURST_PER_IP: u32 = 4;
 const MAX_PONGS_PER_SEC: u32 = 500;
+const JOINS_PER_SEC_PER_IP: u32 = 1;
+const JOIN_BURST_PER_IP: u32 = 5;
+const MAX_RELAY_SESSIONS: usize = 256;
+const MAX_HTTP_CONNECTIONS: usize = 512;
+const HTTP_CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy)]
+struct PeerAddr(SocketAddr);
+
+struct SignalingListener {
+    inner: TcpListener,
+    connections: Arc<Semaphore>,
+}
+
+impl Listener for SignalingListener {
+    type Io = TimedStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let permit = self
+            .connections
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("signaling connection semaphore is never closed");
+        loop {
+            match self.inner.accept().await {
+                Ok((stream, address)) => {
+                    let stream = TimedStream {
+                        inner: stream,
+                        deadline: Box::pin(tokio::time::sleep(HTTP_CONNECTION_TIMEOUT)),
+                        _permit: permit,
+                    };
+                    return (stream, address);
+                }
+                Err(err) => {
+                    debug!("Failed to accept NetherNet signaling connection: {}", err);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
+impl Connected<IncomingStream<'_, SignalingListener>> for PeerAddr {
+    fn connect_info(stream: IncomingStream<'_, SignalingListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+struct TimedStream {
+    inner: TcpStream,
+    deadline: Pin<Box<Sleep>>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl TimedStream {
+    fn expired(&mut self, cx: &mut Context<'_>) -> bool {
+        self.deadline.as_mut().poll(cx).is_ready()
+    }
+}
+
+fn timed_out<T>() -> Poll<std::io::Result<T>> {
+    Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+impl AsyncRead for TimedStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if self.expired(cx) {
+            return timed_out();
+        }
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for TimedStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        if self.expired(cx) {
+            return timed_out();
+        }
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        if self.expired(cx) {
+            return timed_out();
+        }
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
 
 struct PongLimiter {
     per_ip: ConnectionRateLimiter,
@@ -149,6 +261,8 @@ struct SignalingState {
     relay_table: Arc<IceRelayTable>,
     http_client: Option<reqwest::Client>,
     shutdown_tx: broadcast::Sender<()>,
+    join_limiter: Arc<ConnectionRateLimiter>,
+    relay_sessions: Arc<Semaphore>,
 }
 
 /// Runs the Bedrock `NetherNet` HTTP signaling, UDP ICE relay and LAN discovery listeners.
@@ -202,6 +316,12 @@ pub async fn run_bedrock_listener(
         relay_table: relay_table.clone(),
         http_client,
         shutdown_tx: internal_shutdown_tx.clone(),
+        join_limiter: Arc::new(ConnectionRateLimiter::new(
+            true,
+            JOINS_PER_SEC_PER_IP,
+            JOIN_BURST_PER_IP,
+        )),
+        relay_sessions: Arc::new(Semaphore::new(MAX_RELAY_SESSIONS)),
     };
 
     if config.lan_discovery {
@@ -231,11 +351,15 @@ pub async fn run_bedrock_listener(
     }
 
     let router = build_signaling_router(state.clone());
+    let signaling_listener = SignalingListener {
+        inner: tcp_listener,
+        connections: Arc::new(Semaphore::new(MAX_HTTP_CONNECTIONS)),
+    };
     let mut http_shutdown = internal_shutdown_tx.subscribe();
     let http_task = tokio::spawn(async move {
         let result = axum::serve(
-            tcp_listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
+            signaling_listener,
+            router.into_make_service_with_connect_info::<PeerAddr>(),
         )
         .with_graceful_shutdown(async move {
             let _ = http_shutdown.recv().await;
@@ -305,14 +429,17 @@ fn build_signaling_router(state: SignalingState) -> Router {
         .with_state(state)
 }
 
-async fn http_unknown_request(ConnectInfo(address): ConnectInfo<SocketAddr>, uri: Uri) -> Response {
+async fn http_unknown_request(
+    ConnectInfo(PeerAddr(address)): ConnectInfo<PeerAddr>,
+    uri: Uri,
+) -> Response {
     debug!(%address, %uri, "Unhandled NetherNet signaling request");
     (StatusCode::NOT_FOUND, "Unknown NetherNet endpoint").into_response()
 }
 
 async fn http_status(
     State(state): State<SignalingState>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(PeerAddr(address)): ConnectInfo<PeerAddr>,
 ) -> Response {
     let status = state.status_handler.build_http_status();
     let Ok(body) = serde_json::to_vec(&status) else {
@@ -335,7 +462,7 @@ async fn http_status(
 
 async fn http_join(
     State(state): State<SignalingState>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(PeerAddr(address)): ConnectInfo<PeerAddr>,
     Path(network_id): Path<String>,
     uri: Uri,
     headers: HeaderMap,
@@ -370,8 +497,22 @@ async fn http_join(
             .into_response();
     };
 
+    if !state.join_limiter.check_connection(&address.ip()) {
+        debug!(%address, "Rejected NetherNet join: rate limited");
+        return (StatusCode::TOO_MANY_REQUESTS, "Too many join requests").into_response();
+    }
+
+    let Ok(session_permit) = state.relay_sessions.clone().try_acquire_owned() else {
+        warn!(
+            %address,
+            "Rejected NetherNet join: {} relay sessions already open", MAX_RELAY_SESSIONS
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "Too many Bedrock sessions").into_response();
+    };
+
     match negotiate_with_backend(
         &state,
+        session_permit,
         backend_address,
         &network_id,
         &offer_sdp,
@@ -395,6 +536,7 @@ async fn http_join(
 
 async fn negotiate_with_backend(
     state: &SignalingState,
+    session_permit: OwnedSemaphorePermit,
     backend_address: &str,
     network_id: &str,
     offer_sdp: &str,
@@ -464,6 +606,7 @@ async fn negotiate_with_backend(
     state.relay_table.insert(session.clone());
     spawn_backend_ice_pump(
         session,
+        session_permit,
         state.public_udp.clone(),
         state.relay_table.clone(),
         state.shutdown_tx.subscribe(),
@@ -508,6 +651,7 @@ async fn resolve_local_bind_for_backend(
 
 fn spawn_backend_ice_pump(
     session: Arc<IceSession>,
+    session_permit: OwnedSemaphorePermit,
     public_udp: Arc<UdpSocket>,
     relay_table: Arc<IceRelayTable>,
     mut shutdown_rx: broadcast::Receiver<()>,
@@ -552,6 +696,7 @@ fn spawn_backend_ice_pump(
         }
 
         relay_table.remove(&session);
+        drop(session_permit);
     });
 }
 
@@ -626,27 +771,45 @@ async fn handle_lan_signal(
     };
 
     if signal_type == "CONNECTREQUEST" {
+        if state.status_handler.config().backend_address.is_some()
+            && !state.join_limiter.check_connection(&address.ip())
+        {
+            debug!(%address, "Rejected NetherNet LAN join: rate limited");
+            return;
+        }
         let socket = socket.clone();
         let state = state.clone();
         let offer = payload.to_owned();
         tokio::spawn(async move {
             let advertised_ip = state.status_handler.config().external_ip;
             let signal = match state.status_handler.config().backend_address.as_deref() {
-                Some(backend_addr) => match negotiate_with_backend(
-                    &state,
-                    backend_addr,
-                    &network_id.to_string(),
-                    &offer,
-                    advertised_ip,
-                )
-                .await
-                {
-                    Ok(answer) => format!("CONNECTRESPONSE {connection_id} {answer}"),
-                    Err(err) => {
-                        warn!(%address, "NetherNet LAN backend negotiation failed: {}", err);
+                Some(backend_addr) => {
+                    if let Ok(session_permit) = state.relay_sessions.clone().try_acquire_owned() {
+                        match negotiate_with_backend(
+                            &state,
+                            session_permit,
+                            backend_addr,
+                            &network_id.to_string(),
+                            &offer,
+                            advertised_ip,
+                        )
+                        .await
+                        {
+                            Ok(answer) => format!("CONNECTRESPONSE {connection_id} {answer}"),
+                            Err(err) => {
+                                warn!(%address, "NetherNet LAN backend negotiation failed: {}", err);
+                                format!("CONNECTERROR {connection_id} 11")
+                            }
+                        }
+                    } else {
+                        warn!(
+                            %address,
+                            "Rejected NetherNet LAN join: {} relay sessions already open",
+                            MAX_RELAY_SESSIONS
+                        );
                         format!("CONNECTERROR {connection_id} 11")
                     }
-                },
+                }
                 None => format!("CONNECTERROR {connection_id} 11"),
             };
 
