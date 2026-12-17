@@ -1,0 +1,35 @@
+name: Linux build
+
+on:
+  push:
+    branches:
+      - "ci/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build_linux:
+    name: Build Linux x64 release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build Release
+        run: cargo build --release
+      - name: Prepare artifact
+        run: |
+          mkdir -p dist
+          cp target/release/vine "dist/vine-X64-Linux"
+      - name: Export executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vine-X64-Linux
+          compression-level: 9
+          path: dist/vine-X64-Linux
