@@ -66,3 +66,10 @@ codegen-units = 1
 resolver = "3"
 members = [".", "crates/vine-plugin-api"]
 default-members = [".", "crates/vine-plugin-api"]
+
+[patch."https://github.com/Pumpkin-MC/Pumpkin"]
+pumpkin-protocol = { git = "https://github.com/yunuservices/Pumpkin", branch = "fix/compression-scratch-82705d5" }
+pumpkin-util = { git = "https://github.com/yunuservices/Pumpkin", branch = "fix/compression-scratch-82705d5" }
+pumpkin-auth = { git = "https://github.com/yunuservices/Pumpkin", branch = "fix/compression-scratch-82705d5" }
+pumpkin-command = { git = "https://github.com/yunuservices/Pumpkin", branch = "fix/compression-scratch-82705d5" }
+pumpkin-plugin-runtime = { git = "https://github.com/yunuservices/Pumpkin", branch = "fix/compression-scratch-82705d5" }
