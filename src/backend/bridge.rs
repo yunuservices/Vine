@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::protocol::{PacketReader, PacketWriter};
+use crate::protocol::{Frame, PacketReader, PacketWriter};
 use bytes::Bytes;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::config::CConfigDisconnect;
@@ -781,6 +781,26 @@ fn is_bungeecord_message(mut payload: &[u8]) -> bool {
 /// Max clientbound packets queued per connection before the backend read loop is paused.
 const CLIENT_QUEUE_CAPACITY: usize = 1024;
 
+enum ToClient {
+    Packet(Bytes),
+    Frame(Bytes),
+}
+
+impl ToClient {
+    fn queue_on<W: AsyncWrite + Unpin>(
+        &self,
+        encoder: &mut PacketWriter<W>,
+    ) -> Result<(), crate::protocol::ProtocolError> {
+        match self {
+            Self::Packet(packet) => encoder.queue(packet),
+            Self::Frame(frame) => {
+                encoder.queue_frame(frame);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Max extra queued packets written before a single flush towards the client.
 const CLIENT_WRITE_BATCH_MAX: usize = 64;
 
@@ -826,6 +846,13 @@ impl BackendBridge {
             packet_ids::COMMAND_SUGGESTIONS.get(client_version);
         let commands_packet_id = packet_ids::COMMANDS.get(client_version);
         let play_disconnect_id = packet_ids::DISCONNECT.get(client_version);
+        let passthrough = backend_decoder.compression() == client_encoder.compression_threshold();
+        let pass_on = |id: i32| {
+            passthrough
+                && Some(id) != play_disconnect_id
+                && Some(id) != command_suggestions_clientbound_id
+                && Some(id) != commands_packet_id
+        };
 
         let pending_suggestions: Arc<
             tokio::sync::Mutex<std::collections::HashMap<i32, PendingSuggestion>>,
@@ -835,11 +862,12 @@ impl BackendBridge {
         // instead of letting the queue grow without limit. Only `backend_to_client` waits for
         // room; proxy-originated extras (chat, suggestions) use `try_send` and are dropped for a
         // client that is not draining, so a stalled client can still be kicked via `action_loop`.
-        let (client_tx, mut client_rx) = tokio::sync::mpsc::channel::<Bytes>(CLIENT_QUEUE_CAPACITY);
+        let (client_tx, mut client_rx) =
+            tokio::sync::mpsc::channel::<ToClient>(CLIENT_QUEUE_CAPACITY);
 
         let client_writer = async {
-            while let Some(packet_bytes) = client_rx.recv().await {
-                if let Err(e) = client_encoder.queue(&packet_bytes) {
+            while let Some(packet) = client_rx.recv().await {
+                if let Err(e) = packet.queue_on(client_encoder) {
                     debug!("Client write failed for '{}': {:?}", username, e);
                     return TunnelExit::ClientDisconnected;
                 }
@@ -848,7 +876,7 @@ impl BackendBridge {
                 for _ in 0..CLIENT_WRITE_BATCH_MAX {
                     match client_rx.try_recv() {
                         Ok(more) => {
-                            if let Err(e) = client_encoder.queue(&more) {
+                            if let Err(e) = more.queue_on(client_encoder) {
                                 debug!("Client write failed for '{}': {:?}", username, e);
                                 return TunnelExit::ClientDisconnected;
                             }
@@ -1118,7 +1146,8 @@ impl BackendBridge {
                                                 if let Ok(bytes) = packet_ids::COMMAND_SUGGESTIONS
                                                     .serialize(&resp, &client_version)
                                                 {
-                                                    let _ = client_tx.try_send(bytes);
+                                                    let _ =
+                                                        client_tx.try_send(ToClient::Packet(bytes));
                                                 }
                                                 continue;
                                             }
@@ -1190,8 +1219,9 @@ impl BackendBridge {
                                                                 packet_ids::COMMAND_SUGGESTIONS
                                                                     .serialize(&resp, &cv)
                                                             {
-                                                                let _ =
-                                                                    client_tx_clone.try_send(bytes);
+                                                                let _ = client_tx_clone.try_send(
+                                                                    ToClient::Packet(bytes),
+                                                                );
                                                             }
                                                         }
                                                     });
@@ -1226,8 +1256,13 @@ impl BackendBridge {
 
         let backend_to_client = async {
             loop {
-                match backend_decoder.read_packet().await {
-                    Ok(raw_packet) => {
+                match backend_decoder.read_frame(&pass_on).await {
+                    Ok(Frame::Raw(frame)) => {
+                        if client_tx.send(ToClient::Frame(frame)).await.is_err() {
+                            return TunnelExit::ClientDisconnected;
+                        }
+                    }
+                    Ok(Frame::Packet(raw_packet)) => {
                         if Some(raw_packet.id) == play_disconnect_id {
                             let mut cur = &raw_packet.payload[..];
                             let reason = cur
@@ -1273,7 +1308,7 @@ impl BackendBridge {
                                 if let Ok(bytes) = packet_ids::COMMAND_SUGGESTIONS
                                     .serialize(&merged, &client_version)
                                 {
-                                    if client_tx.send(bytes).await.is_err() {
+                                    if client_tx.send(ToClient::Packet(bytes)).await.is_err() {
                                         return TunnelExit::ClientDisconnected;
                                     }
                                     continue;
@@ -1306,7 +1341,11 @@ impl BackendBridge {
                                 let _ = VarInt(raw_packet.id).encode(&mut full_packet);
                                 full_packet.extend_from_slice(&modified_payload);
 
-                                if client_tx.send(full_packet.into()).await.is_err() {
+                                if client_tx
+                                    .send(ToClient::Packet(full_packet.into()))
+                                    .await
+                                    .is_err()
+                                {
                                     return TunnelExit::ClientDisconnected;
                                 }
                                 continue;
@@ -1317,7 +1356,11 @@ impl BackendBridge {
                         let _ = VarInt(raw_packet.id).encode(&mut full_packet);
                         full_packet.extend_from_slice(&raw_packet.payload);
 
-                        if client_tx.send(full_packet.into()).await.is_err() {
+                        if client_tx
+                            .send(ToClient::Packet(full_packet.into()))
+                            .await
+                            .is_err()
+                        {
                             return TunnelExit::ClientDisconnected;
                         }
                     }
@@ -1345,7 +1388,7 @@ impl BackendBridge {
                         if let Ok(bytes) =
                             packet_ids::SYSTEM_CHAT.serialize(&chat_msg, &client_version)
                         {
-                            let _ = client_tx.try_send(bytes);
+                            let _ = client_tx.try_send(ToClient::Packet(bytes));
                         }
                     }
                     PlayerAction::Disconnect(reason) => {
@@ -1359,7 +1402,7 @@ impl BackendBridge {
                         if let Ok(bytes) = packet_ids::CLIENTBOUND_CUSTOM_PAYLOAD
                             .serialize(&custom_payload, &client_version)
                         {
-                            let _ = client_tx.try_send(bytes);
+                            let _ = client_tx.try_send(ToClient::Packet(bytes));
                         }
                     }
                 }

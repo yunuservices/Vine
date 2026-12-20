@@ -4,7 +4,7 @@ pub mod packets;
 pub mod version;
 pub mod wire;
 
-pub use codec::{PacketReader, PacketWriter, RawPacket};
+pub use codec::{Frame, PacketReader, PacketWriter, RawPacket};
 pub use packets::PacketKind;
 pub use version::ProtocolVersion;
 
