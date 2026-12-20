@@ -1883,8 +1883,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-auth"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "base64 0.23.1",
  "crypto-bigint",
@@ -1904,8 +1904,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-codecs"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "serde_json",
  "tracing",
@@ -1913,8 +1913,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-command"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "pumpkin-codecs",
  "pumpkin-data",
@@ -1929,8 +1929,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-data"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "crc32c",
  "flate2",
@@ -1948,8 +1948,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-macros"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "heck",
  "proc-macro-error2",
@@ -1960,8 +1960,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-nbt"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "bytes",
  "flate2",
@@ -1973,8 +1973,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-plugin-runtime"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "futures",
  "thiserror",
@@ -1985,8 +1985,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-protocol"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -2007,8 +2007,8 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-util"
-version = "0.3.0+26.4-26.70"
-source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=a28e910fbbd97be4f5af2bfc970e016901e1c6e8#a28e910fbbd97be4f5af2bfc970e016901e1c6e8"
+version = "0.3.0+26.4.1-26.70"
+source = "git+https://github.com/Pumpkin-MC/Pumpkin?rev=6b2666d6f4b52c9d8ebba380518732adb329c035#6b2666d6f4b52c9d8ebba380518732adb329c035"
 dependencies = [
  "bytes",
  "colored",

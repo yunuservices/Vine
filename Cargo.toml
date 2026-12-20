@@ -6,11 +6,11 @@ rust-version = "1.97"
 license = "GPL-3.0"
 
 [dependencies]
-pumpkin-protocol = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "a28e910fbbd97be4f5af2bfc970e016901e1c6e8" }
-pumpkin-util = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "a28e910fbbd97be4f5af2bfc970e016901e1c6e8" }
-pumpkin-auth = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "a28e910fbbd97be4f5af2bfc970e016901e1c6e8" }
-pumpkin-command = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "a28e910fbbd97be4f5af2bfc970e016901e1c6e8" }
-pumpkin-plugin-runtime = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "a28e910fbbd97be4f5af2bfc970e016901e1c6e8" }
+pumpkin-protocol = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "6b2666d6f4b52c9d8ebba380518732adb329c035" }
+pumpkin-util = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "6b2666d6f4b52c9d8ebba380518732adb329c035" }
+pumpkin-auth = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "6b2666d6f4b52c9d8ebba380518732adb329c035" }
+pumpkin-command = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "6b2666d6f4b52c9d8ebba380518732adb329c035" }
+pumpkin-plugin-runtime = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "6b2666d6f4b52c9d8ebba380518732adb329c035" }
 wasmtime = { version = "51.0.1", default-features = false, features = ["runtime", "component-model", "component-model-async", "async", "cache", "cranelift", "gc", "gc-drc", "threads", "std"] }
 wasmtime-wasi = { version = "51.0.1", default-features = false, features = ["p2", "p3"] }
 wasmtime-wasi-http = { version = "51.0.1", default-features = false, features = ["p2", "p3", "default-send-request"] }
