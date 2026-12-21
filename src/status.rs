@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use pumpkin_protocol::java::client::status::{CPingResponse, CStatusResponse};
 use pumpkin_util::version::JavaMinecraftVersion;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::config::{BackendConfig, MotdConfig};
+use crate::protocol::packets::status::{PongResponse, StatusResponse};
 pub use icon::{StatusIcon, StatusIconManager};
 
 #[derive(Serialize)]
@@ -184,17 +184,17 @@ impl StatusHandler {
         format!("{}\n{}", state.motd.line1, state.motd.line2)
     }
 
-    /// Create CStatusResponse packet
+    /// Create StatusResponse packet
     pub fn create_status_packet(
         &self,
         client_version: JavaMinecraftVersion,
         virtual_host: Option<&str>,
-    ) -> CStatusResponse {
+    ) -> StatusResponse {
         let json = self.build_status_response(client_version, virtual_host);
-        CStatusResponse::new(json)
+        StatusResponse { json }
     }
 
-    /// Create custom CStatusResponse packet with overridden fields from plugins
+    /// Create custom StatusResponse packet with overridden fields from plugins
     pub fn create_custom_status_packet(
         &self,
         client_version: JavaMinecraftVersion,
@@ -203,9 +203,11 @@ impl StatusHandler {
         online_players: u32,
         version_name: &str,
         virtual_host: Option<&str>,
-    ) -> CStatusResponse {
+    ) -> StatusResponse {
         let Ok(state) = self.state.read() else {
-            return CStatusResponse::new("{}".to_string());
+            return StatusResponse {
+                json: "{}".to_string(),
+            };
         };
         let protocol = if client_version == JavaMinecraftVersion::Unknown {
             state.motd.protocol_version
@@ -247,12 +249,12 @@ impl StatusHandler {
         };
 
         let json = serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_string());
-        CStatusResponse::new(json)
+        StatusResponse { json }
     }
 
-    /// Create CPingResponse packet
-    pub fn create_pong_packet(payload: i64) -> CPingResponse {
-        CPingResponse::new(payload)
+    /// Create PongResponse packet
+    pub fn create_pong_packet(payload: i64) -> PongResponse {
+        PongResponse { payload }
     }
 }
 

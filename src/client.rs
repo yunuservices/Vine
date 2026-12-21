@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-use crate::protocol::{PacketReader, PacketWriter};
+use crate::protocol::packets::handshake::{Handshake, HandshakeIntent};
+use crate::protocol::packets::status::PingRequest;
+use crate::protocol::{PacketReader, PacketWriter, ProtocolVersion, decode_packet, encode_packet};
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::login::{
     CEncryptionRequest, CLoginDisconnect, CSetCompression,
 };
-use pumpkin_protocol::java::server::handshake::SHandShake;
 use pumpkin_protocol::java::server::login::{SEncryptionResponse, SLoginStart};
-use pumpkin_protocol::java::server::status::SStatusPingRequest;
-use pumpkin_protocol::{ClientPacket, ConnectionState, ServerPacket};
+use pumpkin_protocol::{ClientPacket, ServerPacket};
 use pumpkin_util::version::JavaMinecraftVersion;
 use thiserror::Error;
 use tokio::io::{BufReader, BufWriter};
@@ -109,23 +109,21 @@ impl ClientHandler {
         .map_err(|_| ClientError::Timeout)?
         .map_err(|e| ClientError::DecodeError(e.to_string()))?;
 
-        let client_version_guess = JavaMinecraftVersion::V_26_2;
-        let mut handshake_bytes = &raw_handshake.payload[..];
-        let handshake = SHandShake::read(&mut handshake_bytes, &client_version_guess)
+        let handshake: Handshake = decode_packet(&raw_handshake.payload, ProtocolVersion::V1_8)
             .map_err(|e| ClientError::DecodeError(e.to_string()))?;
 
-        let client_protocol = handshake.protocol_version.0 as u32;
+        let client_protocol = handshake.protocol_version as u32;
         let client_version = JavaMinecraftVersion::from_protocol(client_protocol);
         let raw_host = &handshake.server_address;
         let clean_host = Sanitizer::sanitize_host(raw_host);
 
         debug!(
-            "[{}] Handshake: protocol={}, resolved_version={:?}, host='{}', next_state={:?}",
-            self.peer_addr, client_protocol, client_version, clean_host, handshake.next_state
+            "[{}] Handshake: protocol={}, resolved_version={:?}, host='{}', intent={:?}",
+            self.peer_addr, client_protocol, client_version, clean_host, handshake.intent
         );
 
-        match handshake.next_state {
-            ConnectionState::Status => {
+        match handshake.intent {
+            HandshakeIntent::Status => {
                 if self.config.network.log_pings {
                     info!(
                         "[{}] Status ping: protocol={}, version={:?}, host='{}'",
@@ -138,7 +136,7 @@ impl ClientHandler {
                     res = self.handle_status(&mut decoder, &mut encoder, client_version, &clean_host) => res,
                 }
             }
-            ConnectionState::Login => {
+            HandshakeIntent::Login => {
                 self.handle_login(
                     decoder,
                     encoder,
@@ -149,11 +147,8 @@ impl ClientHandler {
                 )
                 .await
             }
-            other => {
-                debug!(
-                    "[{}] Unsupported handshake state: {:?}",
-                    self.peer_addr, other
-                );
+            HandshakeIntent::Transfer => {
+                debug!("[{}] Transfers are not supported", self.peer_addr);
                 Ok(())
             }
         }
@@ -167,6 +162,7 @@ impl ClientHandler {
         virtual_host: &str,
     ) -> Result<(), ClientError> {
         let status_timeout = Duration::from_secs(self.config.network.client_status_timeout_secs);
+        let protocol = ProtocolVersion(client_version.protocol_version() as u32);
 
         let raw_status = timeout(status_timeout, decoder.read_packet())
             .await
@@ -197,8 +193,7 @@ impl ClientHandler {
                 &ping_event.version_name,
                 Some(virtual_host),
             );
-            let status_bytes = status_pkt
-                .serialize_packet(&client_version)
+            let status_bytes = encode_packet(&status_pkt, protocol)
                 .map_err(|e| ClientError::EncodeError(e.to_string()))?;
             encoder
                 .queue(&status_bytes)
@@ -211,16 +206,13 @@ impl ClientHandler {
 
         if let Ok(Ok(raw_ping)) = timeout(status_timeout, decoder.read_packet()).await
             && raw_ping.id == 0x01
+            && let Ok(ping) = decode_packet::<PingRequest>(&raw_ping.payload, protocol)
         {
-            let mut ping_bytes = &raw_ping.payload[..];
-            if let Ok(ping) = SStatusPingRequest::read(&mut ping_bytes, &client_version) {
-                let pong_pkt = StatusHandler::create_pong_packet(ping.payload);
-                let pong_bytes = pong_pkt
-                    .serialize_packet(&client_version)
-                    .map_err(|e| ClientError::EncodeError(e.to_string()))?;
-                let _ = encoder.queue(&pong_bytes);
-                let _ = encoder.flush().await;
-            }
+            let pong_pkt = StatusHandler::create_pong_packet(ping.payload);
+            let pong_bytes = encode_packet(&pong_pkt, protocol)
+                .map_err(|e| ClientError::EncodeError(e.to_string()))?;
+            let _ = encoder.queue(&pong_bytes);
+            let _ = encoder.flush().await;
         }
 
         Ok(())

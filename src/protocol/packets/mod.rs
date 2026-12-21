@@ -1,3 +1,6 @@
+pub mod handshake;
+pub mod status;
+
 use std::sync::OnceLock;
 
 use bytes::Bytes;
@@ -138,7 +141,26 @@ pub fn decode_packet<P: Packet>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::generated::LAYOUT_CHANGES;
     use crate::protocol::wire::ReadExt;
+
+    const HANDLED_LAYOUTS: &[(PacketKind, &[u32])] = &[
+        (PacketKind::Handshake, &[]),
+        (PacketKind::PingRequest, &[]),
+        (PacketKind::StatusResponse, &[]),
+        (PacketKind::PongResponse, &[]),
+    ];
+
+    #[test]
+    fn test_layout_changes_are_handled() {
+        for (kind, handled) in HANDLED_LAYOUTS {
+            let (_, changes) = LAYOUT_CHANGES
+                .iter()
+                .find(|(changed, _)| changed == kind)
+                .unwrap();
+            assert_eq!(handled, changes, "layout changes of {kind:?}");
+        }
+    }
 
     struct Transfer(String);
 

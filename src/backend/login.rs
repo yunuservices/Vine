@@ -1,15 +1,15 @@
 use std::time::Duration;
 
-use crate::protocol::{PacketReader, PacketWriter};
+use crate::protocol::packets::handshake::{Handshake, HandshakeIntent};
+use crate::protocol::{PacketReader, PacketWriter, ProtocolVersion, encode_packet};
+use pumpkin_protocol::ClientPacket;
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::login::{
     CLoginDisconnect, CLoginPluginRequest, CLoginSuccess, CSetCompression,
 };
-use pumpkin_protocol::java::server::handshake::SHandShake;
 use pumpkin_protocol::java::server::login::{SLoginPluginResponse, SLoginStart};
 use pumpkin_protocol::packet::MultiVersionJavaPacket;
 use pumpkin_protocol::ser::NetworkReadExt;
-use pumpkin_protocol::{ClientPacket, ConnectionState};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tracing::{debug, warn};
@@ -113,16 +113,17 @@ impl BackendBridge {
             }
         };
 
-        let handshake_packet = SHandShake {
-            protocol_version: VarInt(self.client_version.protocol_version()),
-            server_address: backend_host.into_boxed_str(),
+        let client_protocol = self.client_version.protocol_version();
+        let handshake_packet = Handshake {
+            protocol_version: client_protocol,
+            server_address: backend_host,
             server_port: 25565,
-            next_state: ConnectionState::Login,
+            intent: HandshakeIntent::Login,
         };
 
-        let handshake_bytes = handshake_packet
-            .serialize_packet(&self.client_version)
-            .map_err(|e| BridgeError::EncodeError(e.to_string()))?;
+        let handshake_bytes =
+            encode_packet(&handshake_packet, ProtocolVersion(client_protocol as u32))
+                .map_err(|e| BridgeError::EncodeError(e.to_string()))?;
         backend_encoder
             .queue(&handshake_bytes)
             .map_err(|e| BridgeError::EncodeError(e.to_string()))?;
